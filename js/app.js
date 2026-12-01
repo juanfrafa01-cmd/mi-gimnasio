@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.12.0';
+  const APP_VERSION = '3.13.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -3336,7 +3336,7 @@
       return;
     }
 
-    // MODAL 5: Visor de Posición Inicial y Final (100% libre de GIFs externos y sin costos)
+    // MODAL 5: Visor de Posición Inicial y Final (exactamente 2 imágenes locales, sin GIFs)
     if (activeModal.type === 'view-ejercicio') {
       const legacyIdMap = {
         'ej-act-cat-camel': 'ej-act-gato-camello',
@@ -3351,7 +3351,6 @@
         : (ejCatalog || { id: lookupId, nombre: 'Ejercicio', grupoMuscular: 'pecho', equipo: 'barra', notas: '' });
 
       const media = Engine.resolveEjercicioMedia(ej);
-      const viewMode = activeModal.mediaTab || 'lamina';
 
       overlay.innerHTML = `
         <div class="modal-card" style="max-width: 560px;">
@@ -3363,42 +3362,18 @@
             <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
           </div>
 
-          <div class="media-tabs" role="tablist" aria-label="Modo de visualización del ejercicio">
-            <button type="button" class="media-tab-btn ${viewMode === 'lamina' ? 'active' : ''}" data-action="set-exercise-media-tab" data-tab="lamina">Lámina 1 → 2</button>
-            <button type="button" class="media-tab-btn ${viewMode === 'movimiento' ? 'active' : ''}" data-action="set-exercise-media-tab" data-tab="movimiento">Movimiento</button>
-            <button type="button" class="media-tab-btn ${viewMode === 'cuadros' ? 'active' : ''}" data-action="set-exercise-media-tab" data-tab="cuadros">Cuadros 1 y 2</button>
+          <div class="frames-compare">
+            <div class="frame-card">
+              <span class="frame-badge">1 · Inicio</span>
+              <img src="${h(media.startImgUrl)}" alt="${h(ej.nombre)} posición inicial" class="frame-img" data-fallback-sibling="true" />
+              <div class="illustration-fallback" style="display: none;">${renderIcon('dumbbell')}<span>Sin imagen inicial</span></div>
+            </div>
+            <div class="frame-card">
+              <span class="frame-badge frame-badge-accent">2 · Final</span>
+              <img src="${h(media.endImgUrl)}" alt="${h(ej.nombre)} posición final" class="frame-img" data-fallback-sibling="true" />
+              <div class="illustration-fallback" style="display: none;">${renderIcon('dumbbell')}<span>Sin imagen final</span></div>
+            </div>
           </div>
-
-          ${viewMode === 'lamina' ? `
-            <div class="exercise-illustration-card">
-              ${media.illustrationUrl ? `
-                <img src="${h(media.illustrationUrl)}" alt="${h(ej.nombre)}: posición inicial y final" class="exercise-illustration-img" data-fallback-sibling="true" />
-                <div class="illustration-fallback" style="display: none;">${renderIcon('dumbbell')}<span>Sin lámina. Pedile la demostración a tu profe.</span></div>
-              ` : `
-                <div class="illustration-fallback">${renderIcon('dumbbell')}<span>Sin lámina. Pedile la demostración a tu profe.</span></div>
-              `}
-            </div>
-          ` : ''}
-
-          ${viewMode === 'movimiento' ? `
-            <div class="exercise-illustration-card">
-              <img src="${h(media.gifUrl)}" alt="${h(ej.nombre)} en movimiento" class="exercise-illustration-img" data-fallback-src="${h(media.illustrationUrl || '')}" />
-              <div class="media-caption">Ejecución continua · Controlá el tempo excéntrico y concéntrico</div>
-            </div>
-          ` : ''}
-
-          ${viewMode === 'cuadros' ? `
-            <div class="frames-compare">
-              <div class="frame-card">
-                <span class="frame-badge">1 · Inicio</span>
-                <img src="${h(media.startImgUrl)}" alt="${h(ej.nombre)} posición inicial" class="frame-img" data-fallback-src="${h(media.illustrationUrl || '')}" />
-              </div>
-              <div class="frame-card">
-                <span class="frame-badge frame-badge-accent">2 · Final</span>
-                <img src="${h(media.endImgUrl)}" alt="${h(ej.nombre)} posición final" class="frame-img" data-fallback-src="${h(media.illustrationUrl || '')}" />
-              </div>
-            </div>
-          ` : ''}
 
           <div class="tech-notes">
             ${ej.musculoActivo ? `<p><strong>Trabaja:</strong> ${h(ej.musculoActivo)}</p>` : ''}
@@ -3406,7 +3381,7 @@
             <p><strong>Técnica:</strong> ${h(ej.notas || 'Recorrido completo, bajada controlada y abdomen firme.')}</p>
           </div>
 
-          <button type="button" class="btn-link report-img-btn" data-action="report-wrong-exercise-img" data-ejercicio-id="${h(ej.id)}" data-media-tab="${h(viewMode)}">
+          <button type="button" class="btn-link report-img-btn" data-action="report-wrong-exercise-img" data-ejercicio-id="${h(ej.id)}">
             ${activeModal.imgReported ? '✓ Imagen reportada para revisión' : 'Avisar si la imagen no corresponde'}
           </button>
 
@@ -4995,15 +4970,13 @@
 
     'report-wrong-exercise-img': el => {
       const ejId = el.getAttribute('data-ejercicio-id');
-      const mediaTab = el.getAttribute('data-media-tab') || 'lamina';
       if (!ejId || (activeModal && activeModal.imgReported)) return;
       const st = Store.getState();
       const ej = (st.ejercicios || []).find(e => e.id === ejId)
         || (Engine.CATALOGO_EJERCICIOS || []).find(e => e.id === ejId)
         || { id: ejId, nombre: ejId };
       const media = Engine.resolveEjercicioMedia(ej);
-      const urlRep = mediaTab === 'movimiento' ? media.gifUrl : (mediaTab === 'cuadros' ? media.startImgUrl : media.illustrationUrl);
-      const mensaje = `Imagen incorrecta en ejercicio "${ej.nombre}" (${ej.id}) · pestaña: ${mediaTab}${urlRep ? ` · archivo: ${urlRep}` : ''}`;
+      const mensaje = `Imagen incorrecta en ejercicio "${ej.nombre}" (${ej.id}) · archivos: ${media.startImgUrl} / ${media.endImgUrl}`;
       if (typeof Store.enviarFeedback === 'function') {
         Store.enviarFeedback({
           categoria: 'imagen_incorrecta',
@@ -5275,13 +5248,6 @@
         draftSugerenciaCategoria = cat;
         renderModals();
       }
-    },
-
-    'set-exercise-media-tab': el => {
-      if (!activeModal || activeModal.type !== 'view-ejercicio') return;
-      const tab = el.getAttribute('data-tab') || 'lamina';
-      activeModal = { ...activeModal, mediaTab: tab };
-      renderModals();
     },
 
     'copy-app-link': el => {

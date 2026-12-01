@@ -4517,3 +4517,31 @@ html[data-theme="dark"] .seg-btn.active { background: color-mix(in srgb, var(--b
   color: var(--text-dim);
   line-height: 1.3;
 }
+
+/* v3.13.0: Miniaturas 1 imagen (-1.jpg) más claras y comparador directo 1 · Inicio / 2 · Final */
+.ej-thumb {
+  width: 50px;
+  height: 46px;
+  padding: 2px;
+}
+.check-row-img {
+  width: 40px;
+  height: 36px;
+  padding: 2px;
+}
+.frames-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.frame-img {
+  aspect-ratio: 10 / 9;
+  object-fit: contain;
+  background: #FFFFFF;
+  padding: 4px;
+}
+.frames-compare .illustration-fallback {
+  min-height: 130px;
+  padding: 12px;
+  font-size: 12px;
+}

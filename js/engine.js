@@ -1644,17 +1644,28 @@
   ];
 
   CATALOGO_EXTRA.forEach(item => {
-    Engine.CATALOGO_EJERCICIOS.push({
-      ...item,
-      gifUrl: item.gifUrl || `./icons/gifs/${item.gifSlug}.gif`,
-      startImgUrl: item.startImgUrl || `./icons/gifs/${item.gifSlug}-start.gif`,
-      endImgUrl: item.endImgUrl || `./icons/gifs/${item.gifSlug}-end.gif`
-    });
+    Engine.CATALOGO_EJERCICIOS.push({ ...item });
   });
 
   /**
-   * Resuelve siempre las 3 imágenes anatómicas (Postura Inicial, Postura Final y GIF en Movimiento)
-   * incluso si el ejercicio provino de una sesión previa en localStorage sin los campos nuevos.
+   * Normaliza cualquier ruta o prefijo al modelo liviano de 2 imágenes:
+   * postura inicial (<base>-1.jpg) y postura final (<base>-2.jpg).
+   */
+  function buildExerciseMediaPair(pathOrBase) {
+    const clean = String(pathOrBase || './icons/ejercicios/ej-press-banca')
+      .trim()
+      .replace(/(-[12])?\.(jpg|jpeg|png)$/i, '');
+    const startUrl = `${clean}-1.jpg`;
+    const endUrl = `${clean}-2.jpg`;
+    return {
+      startImgUrl: startUrl,
+      endImgUrl: endUrl,
+      illustrationUrl: startUrl
+    };
+  }
+
+  /**
+   * Mapa de ejercicios con par propio de postura inicial (-1.jpg) y final (-2.jpg).
    */
   const AVAILABLE_ILLUSTRATIONS = {
     'ej-press-banca': './icons/ejercicios/ej-press-banca.jpg',
@@ -1825,12 +1836,7 @@
 
   Engine.resolveEjercicioMedia = function (ej) {
     if (!ej) {
-      return {
-        illustrationUrl: './icons/ejercicios/ej-press-banca.jpg',
-        startImgUrl: './icons/gifs/bench-press-start.gif',
-        endImgUrl: './icons/gifs/bench-press-end.gif',
-        gifUrl: './icons/gifs/bench-press.gif'
-      };
+      return buildExerciseMediaPair('./icons/ejercicios/ej-press-banca');
     }
 
     const legacyIdMap = {
@@ -1839,54 +1845,28 @@
       'ej-amrap-kettlebell-swing': 'ej-amrap-kb-swing'
     };
     const lookupId = legacyIdMap[ej.id] || ej.id;
-    const illustrationUrl = AVAILABLE_ILLUSTRATIONS[lookupId] || null;
-
     const catMatch = Engine.CATALOGO_EJERCICIOS.find(c => c.id === lookupId);
-    if (catMatch) {
-      const resolvedIll = illustrationUrl
-        || catMatch.illustrationUrl
-        || (catMatch.gifSlug && SLUG_ILLUSTRATION_MAP[catMatch.gifSlug])
-        || GROUP_ILLUSTRATION_FALLBACK[catMatch.grupoMuscular]
-        || './icons/ejercicios/ej-press-banca.jpg';
-      return {
-        illustrationUrl: resolvedIll,
-        startImgUrl: catMatch.startImgUrl,
-        endImgUrl: catMatch.endImgUrl,
-        gifUrl: catMatch.gifUrl
-      };
-    }
+    const grupo = (catMatch && catMatch.grupoMuscular) || ej.grupoMuscular;
+    const slug = (catMatch && catMatch.gifSlug) || ej.gifSlug;
 
-    const groupIllustrationMap = {
-      pecho: './icons/ejercicios/ej-press-banca.jpg',
-      espalda: './icons/ejercicios/ej-jalon-pecho.jpg',
-      piernas: './icons/ejercicios/ej-sentadilla.jpg',
-      hombros: './icons/ejercicios/ej-press-hombro-manc.jpg',
-      brazos: './icons/ejercicios/ej-curl-biceps.jpg',
-      core: './icons/ejercicios/ej-crunch-polea.jpg',
-      activacion: './icons/ejercicios/ej-act-gato-camello.jpg',
-      movilidad: './icons/ejercicios/ej-mov-puente-gluteo-uni.jpg',
-      amrap: './icons/ejercicios/ej-amrap-burpees.jpg'
-    };
-    const groupSlugMap = {
-      pecho: 'bench-press',
-      espalda: 'lat-pulldown',
-      piernas: 'barbell-squat',
-      hombros: 'db-shoulder-press',
-      brazos: 'barbell-curl',
-      core: 'cable-crunch',
-      activacion: 'cat-cow',
-      movilidad: 'glute-bridge',
-      amrap: 'burpees'
-    };
-    const slug = ej.gifSlug || groupSlugMap[ej.grupoMuscular] || 'bench-press';
-    const fallbackIll = illustrationUrl || groupIllustrationMap[ej.grupoMuscular] || './icons/ejercicios/ej-press-banca.jpg';
-    return {
-      illustrationUrl: fallbackIll,
-      startImgUrl: `./icons/gifs/${slug}-start.gif`,
-      endImgUrl: `./icons/gifs/${slug}-end.gif`,
-      gifUrl: `./icons/gifs/${slug}.gif`
-    };
+    const rawIll = AVAILABLE_ILLUSTRATIONS[lookupId]
+      || (catMatch && catMatch.illustrationUrl)
+      || (slug && SLUG_ILLUSTRATION_MAP[slug])
+      || GROUP_ILLUSTRATION_FALLBACK[grupo]
+      || './icons/ejercicios/ej-press-banca';
+
+    return buildExerciseMediaPair(rawIll);
   };
+
+  // Normalizar todo el catálogo al formato de 2 imágenes (-1.jpg / -2.jpg) sin GIFs
+  Engine.CATALOGO_EJERCICIOS.forEach(ej => {
+    const m = Engine.resolveEjercicioMedia(ej);
+    ej.startImgUrl = m.startImgUrl;
+    ej.endImgUrl = m.endImgUrl;
+    ej.illustrationUrl = m.illustrationUrl;
+    delete ej.gifUrl;
+    delete ej.remoteGifUrl;
+  });
 
   // Lista base de ejercicios de activación sugeridos (vinculados al catálogo)
   Engine.EJERCICIOS_ACTIVACION_BASE = [
