@@ -1634,7 +1634,13 @@
     { id: 'ej-amrap-jump-squat', nombre: 'Sentadillas con Salto (Jump Squats — AMRAP)', grupoMuscular: 'amrap', equipo: 'corporal', seriesSugeridas: 4, repsSugeridas: '15', esAmrap: true, tiempoTrabajoSeg: 40, tiempoDescansoSeg: 20, gifSlug: 'jump-squat', notas: 'Descenso controlado y salto explosivo amortiguando suave con rodillas alineadas.', musculoActivo: 'Cuádriceps, Glúteos y Gemelos', orden: 306 },
     { id: 'ej-amrap-wall-balls', nombre: 'Wall Balls / Lanzamiento de Balón (AMRAP)', grupoMuscular: 'amrap', equipo: 'mancuerna', seriesSugeridas: 4, repsSugeridas: '15', esAmrap: true, tiempoTrabajoSeg: 40, tiempoDescansoSeg: 20, gifSlug: 'barbell-squat', notas: 'Sentadilla profunda con balón al pecho y extensión explosiva lanzando arriba.', musculoActivo: 'Piernas, Hombros y Core', orden: 307 },
     { id: 'ej-amrap-clean-press', nombre: 'Cargada y Press con Mancuernas (Clean & Press)', grupoMuscular: 'amrap', equipo: 'mancuerna', seriesSugeridas: 4, repsSugeridas: '10', esAmrap: true, tiempoTrabajoSeg: 45, tiempoDescansoSeg: 15, gifSlug: 'military-press', notas: 'Impulso de cadera hasta hombros seguido de empuje sobre la cabeza.', musculoActivo: 'Cadena Posterior, Deltoides y Core', orden: 308 },
-    { id: 'ej-amrap-farmer-walk', nombre: 'Caminata del Granjero Pesada (Farmer’s Walk)', grupoMuscular: 'amrap', equipo: 'mancuerna', seriesSugeridas: 4, repsSugeridas: '30 m', esAmrap: true, tiempoTrabajoSeg: 40, tiempoDescansoSeg: 20, gifSlug: 'romanian-deadlift', notas: 'Caminar erguido con mancuernas pesadas, hombros atrás y core firme.', musculoActivo: 'Antebrazos, Trapecio y Core', orden: 309 }
+    { id: 'ej-amrap-farmer-walk', nombre: 'Caminata del Granjero Pesada (Farmer’s Walk)', grupoMuscular: 'amrap', equipo: 'mancuerna', seriesSugeridas: 4, repsSugeridas: '30 m', esAmrap: true, tiempoTrabajoSeg: 40, tiempoDescansoSeg: 20, gifSlug: 'romanian-deadlift', notas: 'Caminar erguido con mancuernas pesadas, hombros atrás y core firme.', musculoActivo: 'Antebrazos, Trapecio y Core', orden: 309 },
+
+    // --- SOLICITADOS EN GIMNASIO (v3.12.0) ---
+    { id: 'ej-press-hombro-pie-manc', nombre: 'Press de Hombros de Pie con Mancuernas', grupoMuscular: 'hombros', equipo: 'mancuerna', seriesSugeridas: 3, repsSugeridas: '10', gifSlug: 'db-shoulder-press', illustrationUrl: './icons/ejercicios/ej-press-hombro-manc.jpg', notas: 'De pie con glúteos y abdomen firmes para no arquear la zona lumbar; empujar mancuernas sobre la cabeza sin bloquear codos.', musculoActivo: 'Deltoides Anterior y Medio', orden: 74 },
+    { id: 'ej-abs-con-disco', nombre: 'Abdominales / Crunch con Disco', grupoMuscular: 'core', equipo: 'disco', seriesSugeridas: 3, repsSugeridas: '20', gifSlug: 'cable-crunch', illustrationUrl: './icons/ejercicios/ej-ab-crunch-declinado.jpg', notas: 'Flexión torácica controlada sosteniendo el disco contra el pecho o con brazos extendidos sobre el torso.', musculoActivo: 'Recto Abdominal', orden: 95 },
+    { id: 'ej-sentadilla-split-manc', nombre: 'Sentadilla Split Estática con Mancuernas', grupoMuscular: 'piernas', equipo: 'mancuerna', seriesSugeridas: 3, repsSugeridas: '10', gifSlug: 'bulgarian-split-squat', illustrationUrl: './icons/ejercicios/ej-estocadas-bulgaras.jpg', notas: 'Ambos pies apoyados en el piso en paso largo, descender verticalmente bajando la rodilla trasera cerca del suelo.', musculoActivo: 'Cuádriceps y Glúteo Mayor', orden: 58 },
+    { id: 'ej-plancha-lateral-dinamica', nombre: 'Plancha Lateral Dinámica (Cadera Arriba/Abajo)', grupoMuscular: 'core', equipo: 'corporal', seriesSugeridas: 3, repsSugeridas: '12', gifSlug: 'plank', illustrationUrl: './icons/ejercicios/ej-plancha-abdominal.jpg', notas: 'En apoyo lateral de antebrazo, descender la cadera suavemente rozando el piso y subir elevando oblicuos.', musculoActivo: 'Oblicuos y Glúteo Medio', orden: 102 }
   ];
 
   CATALOGO_EXTRA.forEach(item => {
@@ -1737,7 +1743,11 @@
     'ej-triceps-barra-polea': './icons/ejercicios/ej-triceps-barra-polea.jpg',
     'ej-triceps-trasnuca-manc': './icons/ejercicios/ej-triceps-trasnuca-manc.jpg',
     'ej-triceps-trasnuca-polea': './icons/ejercicios/ej-triceps-trasnuca-polea.jpg',
-    'ej-patada-triceps': './icons/ejercicios/ej-patada-triceps.jpg'
+    'ej-patada-triceps': './icons/ejercicios/ej-patada-triceps.jpg',
+    'ej-press-hombro-pie-manc': './icons/ejercicios/ej-press-hombro-manc.jpg',
+    'ej-abs-con-disco': './icons/ejercicios/ej-ab-crunch-declinado.jpg',
+    'ej-sentadilla-split-manc': './icons/ejercicios/ej-estocadas-bulgaras.jpg',
+    'ej-plancha-lateral-dinamica': './icons/ejercicios/ej-plancha-abdominal.jpg'
   };
 
   /**
@@ -3241,6 +3251,114 @@
   };
 
   /**
+   * Mueve un ejercicio de la sesión actual entre Activación y Movilidad preservando series, repes y check.
+   */
+  Engine.moverEntreActivacionYMovilidad = function (state, entrenamientoId, opts = {}) {
+    const ejercicioId = opts && opts.ejercicioId;
+    const hacia = opts && opts.hacia;
+    if (!ejercicioId || (hacia !== 'activacion' && hacia !== 'movilidad')) return state;
+
+    const ahora = Date.now();
+    const ent = (state.entrenamientos || []).find(e => e && e.id === entrenamientoId);
+    const fechaEnt = (ent && ent.fecha) || Engine.todayISO();
+    const movId = opts.movId || '';
+
+    let movilidad = Array.isArray(state.movilidad) ? [...state.movilidad] : [];
+    const matchedMov = movilidad.find(
+      m => !m.deleted && ((movId && m.id === movId) || (m.fecha === fechaEnt && m.ejercicioId === ejercicioId))
+    );
+
+    const seriesObjetivo = Number(opts.series) || (matchedMov && Number(matchedMov.series)) || 2;
+    const repsObjetivo = (opts.reps !== undefined && String(opts.reps).trim() !== '')
+      ? String(opts.reps).trim()
+      : ((matchedMov && matchedMov.reps) || '12');
+    const pesoObjetivo = hacia === 'activacion'
+      ? 0
+      : (opts.pesoKg !== undefined ? (Number(opts.pesoKg) || 0) : ((matchedMov && Number(matchedMov.pesoKg)) || 0));
+    const notas = (opts.notas !== undefined && String(opts.notas).trim() !== '')
+      ? String(opts.notas).trim()
+      : ((matchedMov && matchedMov.notas) || '');
+    const completado = opts.completado !== undefined
+      ? Boolean(opts.completado)
+      : Boolean(matchedMov && matchedMov.completado);
+
+    const excluidosHoy = { ...(state.ejerciciosExcluidosHoy || {}) };
+    if (entrenamientoId && excluidosHoy[entrenamientoId]) {
+      const copyMap = { ...excluidosHoy[entrenamientoId] };
+      delete copyMap[ejercicioId];
+      excluidosHoy[entrenamientoId] = copyMap;
+    }
+
+    const activacionesExcluidas = { ...(state.activacionesExcluidas || {}) };
+    const activaciones = { ...(state.activaciones || {}) };
+    const mapaDia = { ...(activaciones[fechaEnt] || {}) };
+
+    if (hacia === 'activacion') {
+      movilidad = movilidad.map(m =>
+        (!m.deleted && ((movId && m.id === movId) || (m.fecha === fechaEnt && m.ejercicioId === ejercicioId)))
+          ? { ...m, deleted: true, updatedAt: ahora }
+          : m
+      );
+      delete activacionesExcluidas[ejercicioId];
+      if (completado) mapaDia[ejercicioId] = true;
+      else delete mapaDia[ejercicioId];
+    } else {
+      const esActBase = (Engine.EJERCICIOS_ACTIVACION_BASE || []).some(a => a.id === ejercicioId);
+      if (esActBase) {
+        activacionesExcluidas[ejercicioId] = true;
+      }
+      delete mapaDia[ejercicioId];
+    }
+    activaciones[fechaEnt] = mapaDia;
+
+    const lista = Array.isArray(state.ejerciciosSesionHoy) ? [...state.ejerciciosSesionHoy] : [];
+    const idxSes = lista.findIndex(
+      x => (!x.entrenamientoId || x.entrenamientoId === entrenamientoId) && x.ejercicioId === ejercicioId && !x.deleted
+    );
+
+    if (idxSes !== -1) {
+      lista[idxSes] = {
+        ...lista[idxSes],
+        entrenamientoId: entrenamientoId || lista[idxSes].entrenamientoId,
+        segmento: hacia,
+        bloque: hacia,
+        seriesObjetivo,
+        repsObjetivo,
+        pesoObjetivo,
+        notas,
+        completado,
+        updatedAt: ahora
+      };
+    } else {
+      lista.push({
+        id: Engine.generateId('es'),
+        entrenamientoId,
+        ejercicioId,
+        segmento: hacia,
+        bloque: hacia,
+        seriesObjetivo,
+        repsObjetivo,
+        pesoObjetivo,
+        notas,
+        completado,
+        deleted: false,
+        updatedAt: ahora
+      });
+    }
+
+    return {
+      ...state,
+      movilidad,
+      movilidadSesion: movilidad,
+      activacionesExcluidas,
+      activaciones,
+      ejerciciosExcluidosHoy: excluidosHoy,
+      ejerciciosSesionHoy: lista,
+      updatedAt: ahora
+    };
+  };
+
+  /**
    * Registra una vuelta completa en modulación Vertical (circuito): 1 serie real por cada ejercicio del bloque.
    */
   Engine.completarVueltaVerticalBloque = function (state, entrenamientoId, bloque, registros = []) {
@@ -3287,8 +3405,21 @@
     const lista = Array.isArray(s.ejerciciosSesionHoy) ? [...s.ejerciciosSesionHoy] : [];
     const idx = lista.findIndex(x => x.entrenamientoId === entrenamientoId && x.ejercicioId === ejercicioId && !x.deleted);
     if (idx !== -1) {
-      lista[idx] = { ...lista[idx], completado: !lista[idx].completado, updatedAt: ahora };
+      const itemSes = lista[idx];
+      const esAct = itemSes.bloque === 'activacion' || itemSes.segmento === 'activacion';
+      const curAct = Boolean(s.activaciones && s.activaciones[fechaISO] && s.activaciones[fechaISO][ejercicioId]);
+      const nextDone = esAct ? !(itemSes.completado || curAct) : !itemSes.completado;
+      lista[idx] = { ...itemSes, completado: nextDone, updatedAt: ahora };
       s = { ...s, ejerciciosSesionHoy: lista, updatedAt: ahora };
+      if (esAct) {
+        const activaciones = { ...(s.activaciones || {}) };
+        const mapaDia = { ...(activaciones[fechaISO] || {}) };
+        if (nextDone) mapaDia[ejercicioId] = true;
+        else delete mapaDia[ejercicioId];
+        activaciones[fechaISO] = mapaDia;
+        s = { ...s, activaciones, updatedAt: ahora };
+      }
+      return s;
     }
     const ej = (s.ejercicios || []).find(e => e.id === ejercicioId) || (Engine.CATALOGO_EJERCICIOS || []).find(e => e.id === ejercicioId);
     if (ej && ej.grupoMuscular === 'activacion') {

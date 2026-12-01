@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.11.0';
+  const APP_VERSION = '3.12.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -213,6 +213,7 @@
   let catalogoFiltroGrupo = 'todos';
   let catalogoBusqueda = '';
   let activeGifPreviewId = null;
+  let lastRenderViewKey = '';
 
   // Estado del panel del Profesor (alumno seleccionado actualmente)
   let selectedAlumnoUsername = null;
@@ -957,7 +958,7 @@
 
                   <div style="display: grid; grid-template-columns: 1fr 1fr 0.85fr auto; gap: 5px; align-items: end;">
                     <div class="ej-input-col">
-                      <label class="ej-input-label" for="vert-peso-${bloqueKey}-${h(ej.id)}">${esBilateralManc ? 'KG (c/u ×2)' : 'KG'}</label>
+                      <label class="ej-input-label" for="vert-peso-${bloqueKey}-${h(ej.id)}" title="${esBilateralManc ? 'Peso por mancuerna (se multiplica ×2 en el volumen)' : 'Peso total en kg'}">${esBilateralManc ? 'KG c/u' : 'KG'}</label>
                       <input type="text" id="vert-peso-${bloqueKey}-${h(ej.id)}" class="ej-val-input" value="${defaultPeso}" inputmode="decimal" autocomplete="off" data-select-on-focus="1">
                     </div>
                     <div class="ej-input-col">
@@ -976,12 +977,12 @@
                   ${yaGuardado ? `
                     <div class="ej-saved-box">
                       <div class="ej-saved-summary">
-                        <span style="color: var(--accent-emerald);">${renderIcon('check')}</span>
+                        <span class="ej-saved-check">${renderIcon('check')}</span>
                         <div class="ej-saved-data">
-                          <span style="color: var(--accent-emerald);">Hoy: ${seriesDelEj.length} × ${ultimaHoy.pesoKg} kg${esBilateralManc ? ` c/u (${Math.round((Number(ultimaHoy.pesoKg) || 0) * 2 * 10) / 10} total)` : ''}</span>
-                          <span style="color: var(--text-dim); margin: 0 3px;">·</span>
-                          <span>${ultimaHoy.reps} reps</span>
-                          ${ultimaHoy.rpe ? `<span style="color: var(--text-dim); margin: 0 3px;">·</span><span>RPE ${ultimaHoy.rpe}</span>` : ''}
+                          <span class="ej-saved-chip" style="color: var(--accent-emerald);">Hoy: ${seriesDelEj.length} × ${ultimaHoy.pesoKg} kg${esBilateralManc ? ` c/u (${Math.round((Number(ultimaHoy.pesoKg) || 0) * 2 * 10) / 10} kg)` : ''}</span>
+                          <span class="ej-saved-sep">·</span>
+                          <span class="ej-saved-chip">${ultimaHoy.reps} reps</span>
+                          ${ultimaHoy.rpe ? `<span class="ej-saved-sep">·</span><span class="ej-saved-chip">RPE ${ultimaHoy.rpe}</span>` : ''}
                         </div>
                       </div>
                       <div class="ej-saved-actions">
@@ -993,7 +994,7 @@
                     <div class="ej-input-box">
                       <div class="ej-inputs-4col">
                         <div class="ej-input-col">
-                          <label class="ej-input-label" for="bulk-peso-${h(ej.id)}">${esBilateralManc ? 'KG (c/u ×2)' : 'KG'}</label>
+                          <label class="ej-input-label" for="bulk-peso-${h(ej.id)}" title="${esBilateralManc ? 'Peso por mancuerna (se multiplica ×2 en el volumen)' : 'Peso total en kg'}">${esBilateralManc ? 'KG c/u' : 'KG'}</label>
                           <input type="text" id="bulk-peso-${h(ej.id)}" class="ej-val-input" value="${defaultPeso}" inputmode="decimal" autocomplete="off" data-select-on-focus="1" placeholder="0">
                         </div>
                         <div class="ej-input-col">
@@ -1374,6 +1375,7 @@
                         <small>${h(act.prescripcion || `${actSeries} series × ${actReps}`)}</small>
                       </div>
                       <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(act.id)}" title="Ver técnica">${renderIcon('eye')}</button>
+                      <button type="button" class="btn-icon-action btn-move-actmov" data-action="move-act-mov" data-hacia="movilidad" data-ejercicio-id="${h(act.id)}" data-entrenamiento-id="${h(entActivo.id)}" data-series="${h(String(actSeries))}" data-reps="${h(String(actReps))}" data-notas="${h(act.notas || '')}" data-completado="${act.completado ? '1' : '0'}" title="Pasar a Movilidad">M</button>
                       <button type="button" class="btn-icon-action" data-action="open-edit-act-mov" data-tipo="activacion" data-es-sesion="${act.esPersonalizadoEnSesion ? '1' : '0'}" data-ejercicio-id="${h(act.id)}" data-entrenamiento-id="${h(entActivo.id)}" data-nombre="${h(act.nombre)}" data-series="${h(String(actSeries))}" data-reps="${h(String(actReps))}" data-notas="${h(act.notas || '')}" title="Editar series y repes">${renderIcon('edit')}</button>
                       <button type="button" class="btn-icon-action danger" data-action="${act.esPersonalizadoEnSesion ? 'delete-sesion-ej' : 'delete-activacion'}" data-act-id="${h(act.id)}" data-ejercicio-id="${h(act.id)}" data-entrenamiento-id="${h(entActivo.id)}" title="Quitar">${renderIcon('x')}</button>
                     </div>
@@ -1422,6 +1424,7 @@
                         <small>${m.series || 2} series × ${h(m.reps || '12')} reps${Number(m.pesoKg) > 0 ? ` · ${m.pesoKg} kg` : ''}</small>
                       </div>
                       <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(m.ejercicioId)}" title="Ver técnica">${renderIcon('eye')}</button>
+                      <button type="button" class="btn-icon-action btn-move-actmov" data-action="move-act-mov" data-hacia="activacion" data-mov-id="${h(m.esSesionItem ? '' : m.id)}" data-ejercicio-id="${h(m.ejercicioId)}" data-entrenamiento-id="${h(entActivo.id)}" data-series="${h(String(m.series || 2))}" data-reps="${h(String(m.reps || '12'))}" data-peso="${h(String(m.pesoKg || 0))}" data-notas="${h(m.notas || '')}" data-completado="${m.completado ? '1' : '0'}" title="Pasar a Activación">A</button>
                       <button type="button" class="btn-icon-action" data-action="open-edit-act-mov" data-tipo="movilidad" data-es-sesion="${m.esSesionItem ? '1' : '0'}" data-mov-id="${h(m.esSesionItem ? '' : m.id)}" data-ejercicio-id="${h(m.ejercicioId)}" data-entrenamiento-id="${h(entActivo.id)}" data-nombre="${h(m.nombre)}" data-series="${h(String(m.series || 2))}" data-reps="${h(String(m.reps || '12'))}" data-peso="${h(String(m.pesoKg || 0))}" data-notas="${h(m.notas || '')}" title="Editar series y repes">${renderIcon('edit')}</button>
                       <button type="button" class="btn-icon-action danger" data-action="${m.esSesionItem ? 'delete-sesion-ej' : 'delete-movilidad'}" data-mov-id="${h(m.id)}" data-ejercicio-id="${h(m.ejercicioId)}" data-entrenamiento-id="${h(entActivo.id)}" title="Quitar">${renderIcon('x')}</button>
                     </div>
@@ -3118,13 +3121,27 @@
     // MODAL 3: Catálogo Total de Ejercicios (Activación, Movilidad, Fuerza y AMRAP)
     if (activeModal.type === 'catalog-picker') {
       const ejercicios = Engine.getCatalogoVisible(state.ejercicios || []);
-      const filtrados = ejercicios.filter(e => {
-        const matchGrupo = catalogoFiltroGrupo === 'todos' || e.grupoMuscular === catalogoFiltroGrupo;
-        const matchTexto = !catalogoBusqueda || e.nombre.toLowerCase().includes(catalogoBusqueda.toLowerCase());
-        return matchGrupo && matchTexto;
-      });
+      const normSearch = txt => String(txt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const busqTrim = normSearch(catalogoBusqueda).trim();
+      const grupoPrioritario = activeModal.bloque === 'activacion' || activeModal.bloque === 'movilidad'
+        ? activeModal.bloque
+        : (catalogoFiltroGrupo !== 'todos' ? catalogoFiltroGrupo : '');
+      const filtrados = ejercicios
+        .filter(e => {
+          const matchGrupo = busqTrim.length > 0 || catalogoFiltroGrupo === 'todos' || e.grupoMuscular === catalogoFiltroGrupo;
+          const matchTexto = !busqTrim || normSearch(e.nombre).includes(busqTrim) || normSearch(e.musculoActivo).includes(busqTrim);
+          return matchGrupo && matchTexto;
+        })
+        .sort((a, b) => {
+          if (busqTrim.length > 0 && grupoPrioritario) {
+            const aPref = a.grupoMuscular === grupoPrioritario ? 0 : 1;
+            const bPref = b.grupoMuscular === grupoPrioritario ? 0 : 1;
+            if (aPref !== bPref) return aPref - bPref;
+          }
+          return 0;
+        });
 
-      const esModoMovilidad = activeModal.mode === 'workout-movilidad' || activeModal.bloque === 'movilidad' || catalogoFiltroGrupo === 'movilidad';
+      const esModoMovilidad = activeModal.mode === 'workout-movilidad' || activeModal.bloque === 'movilidad';
       const esModoAmrap = activeModal.mode === 'append-to-amrap';
       const bloqueLabelMap = { activacion: 'Activación', movilidad: 'Movilidad', A: 'Fuerza A', B: 'Fuerza B', cierre: 'Cierre' };
       const destino = esModoAmrap ? 'tu AMRAP' : (activeModal.bloque && bloqueLabelMap[activeModal.bloque]) || '';
@@ -3154,6 +3171,9 @@
               <button type="button" class="chip chip-filter ${catalogoFiltroGrupo === g ? 'active' : ''}" data-action="filter-catalog-modal" data-group="${g}">${nombreGrupo(g)}</button>
             `).join('')}
           </div>
+          ${(activeModal.bloque === 'activacion' || activeModal.bloque === 'movilidad') ? `
+            <p class="picker-free-hint">Podés buscar y sumar cualquier ejercicio del catálogo aunque figure en otro grupo.</p>
+          ` : ''}
 
           <div class="picker-params" style="grid-template-columns: ${esModoMovilidad ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)'};">
             <label><span>Series</span><input type="number" id="picker-series" class="form-input" value="${esModoMovilidad ? '2' : '3'}" min="1" max="12" inputmode="numeric"></label>
@@ -4159,6 +4179,24 @@
     // Detección automática estricta: PC abre PC, Celular abre Celular
     layoutMode = getAutoLayoutMode();
 
+    const entNow = Engine.getEntrenamientoActivo(state);
+    const currentViewKey = [
+      layoutMode,
+      activeTab,
+      entNow ? entNow.id : 'none',
+      entNow && entNow.modulosConfig ? entNow.modulosConfig.pasoActual : ''
+    ].join('|');
+    const preserveScroll = currentViewKey === lastRenderViewKey;
+    const prevWindowY = preserveScroll ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
+    const savedScrolls = [];
+    if (preserveScroll) {
+      ['.onepage-scroll-list', '.rutina-compact-list', '.pc-main', '.salud-scroll', '.historico-scroll'].forEach(sel => {
+        root.querySelectorAll(sel).forEach((el, idx) => {
+          savedScrolls.push({ sel, idx, top: el.scrollTop });
+        });
+      });
+    }
+
     let bodyHtml = '';
     if (layoutMode === 'phone-alumno') {
       bodyHtml = renderTraineePhoneLayout(state, user);
@@ -4177,6 +4215,15 @@
     renderFloatingTimer();
     renderModals();
     initDragSort();
+
+    if (preserveScroll) {
+      savedScrolls.forEach(({ sel, idx, top }) => {
+        const list = root.querySelectorAll(sel);
+        if (list[idx]) list[idx].scrollTop = top;
+      });
+      if (prevWindowY > 0) window.scrollTo(0, prevWindowY);
+    }
+    lastRenderViewKey = currentViewKey;
     syncWakeLock(Boolean(state && state.entrenamientoActivoId));
   }
 
@@ -4554,6 +4601,7 @@
     },
 
     'open-catalog-picker': el => {
+      catalogoBusqueda = '';
       const mode = el.getAttribute('data-mode') || 'workout';
       const filterGroup = el.getAttribute('data-filter-group');
       if (filterGroup) {
@@ -4714,9 +4762,16 @@
             ejercicios: [{ ejercicioId: ejObj.id, nombre: ejObj.nombre, repsObjetivo: ejObj.repsSugeridas || 'Máx reps' }]
           });
         }
+        const destinoBloque = ejObj.grupoMuscular === 'activacion'
+          ? 'activacion'
+          : (ejObj.grupoMuscular === 'movilidad' ? 'movilidad' : 'A');
+        const destinoSeg = destinoBloque === 'activacion'
+          ? 'activacion'
+          : (destinoBloque === 'movilidad' ? 'movilidad' : 'entrenamiento');
         return Engine.agregarEjercicioASesion(next, next.entrenamientoActivoId, {
           ejercicioId: ejObj.id,
-          segmento: 'entrenamiento',
+          segmento: destinoSeg,
+          bloque: destinoBloque,
           seriesObjetivo: ejObj.seriesSugeridas || 3,
           repsObjetivo: ejObj.repsSugeridas || '8-10',
           notas: ejObj.notas || ''
@@ -5658,6 +5713,31 @@
       if (!ejId || !entId || !targetBloque) return;
       Store.commit(state => Engine.moverEjercicioDeBloque(state, entId, ejId, targetBloque));
       showToast(`✓ Ejercicio movido a Bloque ${targetBloque}`);
+      render();
+    },
+
+    'move-act-mov': el => {
+      const ejId = el.getAttribute('data-ejercicio-id');
+      const entId = el.getAttribute('data-entrenamiento-id');
+      const movId = el.getAttribute('data-mov-id') || '';
+      const hacia = el.getAttribute('data-hacia');
+      const series = Number(el.getAttribute('data-series')) || 2;
+      const reps = el.getAttribute('data-reps') || '12';
+      const pesoKg = Engine.parseDecimal(el.getAttribute('data-peso'), 0);
+      const notas = el.getAttribute('data-notas') || '';
+      const completado = el.getAttribute('data-completado') === '1';
+      if (!ejId || !entId || (hacia !== 'activacion' && hacia !== 'movilidad')) return;
+      Store.commit(state => Engine.moverEntreActivacionYMovilidad(state, entId, {
+        ejercicioId: ejId,
+        movId,
+        hacia,
+        series,
+        reps,
+        pesoKg,
+        notas,
+        completado
+      }));
+      showToast(hacia === 'activacion' ? '✓ Movido a Activación' : '✓ Movido a Movilidad');
       render();
     },
 
