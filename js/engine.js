@@ -2348,9 +2348,23 @@
       updatedAt: ahora
     };
 
+    // Adoptar plan del día cargado previamente por el docente (si aún no había entrenamiento abierto)
+    const ejerciciosSesionHoy = (state.ejerciciosSesionHoy || []).map(item =>
+      (!item.deleted && !item.entrenamientoId && item.fechaPlan === fecha)
+        ? { ...item, entrenamientoId: nuevoId, updatedAt: ahora }
+        : item
+    );
+    const excluidosHoy = { ...(state.ejerciciosExcluidosHoy || {}) };
+    const planKey = 'plan_' + fecha;
+    if (excluidosHoy[planKey]) {
+      excluidosHoy[nuevoId] = { ...(excluidosHoy[nuevoId] || {}), ...excluidosHoy[planKey] };
+    }
+
     return {
       ...state,
       entrenamientos: [nuevoEntrenamiento, ...(state.entrenamientos || [])],
+      ejerciciosSesionHoy,
+      ejerciciosExcluidosHoy: excluidosHoy,
       entrenamientoActivoId: nuevoId,
       updatedAt: ahora
     };
@@ -3470,6 +3484,542 @@
       ejerciciosSesionHoy: lista,
       series,
       ejerciciosExcluidosHoy: excluidosHoy,
+      updatedAt: ahora
+    };
+  };
+
+  function findEntrenamientoDelDia(state, fechaISO = Engine.todayISO()) {
+    const entrenamientos = Array.isArray(state && state.entrenamientos) ? state.entrenamientos : [];
+    const activo = state && state.entrenamientoActivoId
+      ? entrenamientos.find(e => e && !e.deleted && e.id === state.entrenamientoActivoId)
+      : null;
+    if (activo && activo.fecha === fechaISO) return activo;
+    const delDia = entrenamientos.filter(e => e && !e.deleted && e.fecha === fechaISO);
+    if (delDia.length === 0) return null;
+    const abierto = delDia.find(e => !e.completado);
+    return abierto || delDia[0];
+  }
+
+  /**
+   * Construye la vista completa de los módulos del día (Activación, Movilidad, Fuerza A, Fuerza B, Cierre)
+   * de un alumno para que el docente pueda revisarla y editarla antes o durante la sesión.
+   */
+  Engine.getSesionDelDiaParaDocente = function (state, fechaISO = Engine.todayISO()) {
+    if (!state) {
+      return {
+        fecha: fechaISO,
+        entrenamientoId: null,
+        enSesionActiva: false,
+        rutinaNombre: '',
+        modulos: { activacion: [], movilidad: [], A: [], B: [], cierre: [] }
+      };
+    }
+
+    const entHoy = findEntrenamientoDelDia(state, fechaISO);
+    const entId = entHoy ? entHoy.id : null;
+    const rutinasActivas = (state.rutinas || []).filter(r => r && !r.deleted);
+    const rutinaHoy = (entHoy && entHoy.rutinaId ? rutinasActivas.find(r => r.id === entHoy.rutinaId) : null)
+      || Engine.rutinaParaHoy(state, fechaISO);
+
+    const ejMap = new Map();
+    [...(Engine.CATALOGO_EJERCICIOS || []), ...(state.ejercicios || [])].forEach(e => {
+      if (e && e.id) ejMap.set(e.id, e);
+    });
+
+    const planKey = 'plan_' + fechaISO;
+    const excluidosHoyObj = state.ejerciciosExcluidosHoy || {};
+    const excluidosMap = {
+      ...(excluidosHoyObj[planKey] || {}),
+      ...((entId && excluidosHoyObj[entId]) || {})
+    };
+    const actExcluidas = state.activacionesExcluidas || {};
+    const activacionesDia = Engine.activacionesDe(state, fechaISO);
+
+    const seriesHoyMap = new Map();
+    if (entId) {
+      (state.series || [])
+        .filter(s => s && !s.deleted && s.entrenamientoId === entId)
+        .forEach(s => {
+          if (!seriesHoyMap.has(s.ejercicioId)) seriesHoyMap.set(s.ejercicioId, []);
+          seriesHoyMap.get(s.ejercicioId).push(s);
+        });
+    }
+
+    const sesionItemsHoy = (state.ejerciciosSesionHoy || []).filter(item => {
+      if (!item || item.deleted) return false;
+      if (entId) return item.entrenamientoId === entId || (!item.entrenamientoId && item.fechaPlan === fechaISO);
+      return !item.entrenamientoId && item.fechaPlan === fechaISO;
+    });
+
+    // 1. Activación
+    const actMap = new Map();
+    (Engine.EJERCICIOS_ACTIVACION_BASE || [])
+      .filter(a => !actExcluidas[a.id] && !excluidosMap[a.id])
+      .forEach(a => {
+        actMap.set(a.id, {
+          ejercicioId: a.id,
+          nombre: a.nombre,
+          series: 2,
+          reps: a.prescripcion || '10',
+          notas: a.foco || '',
+          completado: Boolean(activacionesDia[a.id]),
+          sesionItemId: '',
+          esBase: true,
+          ejercicio: ejMap.get(a.id) || { id: a.id, nombre: a.nombre, grupoMuscular: 'activacion', equipo: 'corporal' }
+        });
+      });
+    sesionItemsHoy
+      .filter(item => (item.bloque === 'activacion' || item.segmento === 'activacion') && !actExcluidas[item.ejercicioId] && !excluidosMap[item.ejercicioId])
+      .forEach(item => {
+        const ejObj = ejMap.get(item.ejercicioId) || { id: item.ejercicioId, nombre: 'Activación', grupoMuscular: 'activacion', equipo: 'corporal' };
+        actMap.set(item.ejercicioId, {
+          ejercicioId: item.ejercicioId,
+          nombre: ejObj.nombre,
+          series: item.seriesObjetivo || 2,
+          reps: item.repsObjetivo || '12',
+          notas: item.notas || '',
+          completado: Boolean(activacionesDia[item.ejercicioId] || item.completado),
+          sesionItemId: item.id,
+          esBase: false,
+          creadoPorDocente: Boolean(item.creadoPorDocente),
+          ejercicio: ejObj
+        });
+      });
+
+    // 2. Movilidad
+    const movList = Engine.movilidadDe(state, fechaISO)
+      .filter(m => !excluidosMap[m.ejercicioId])
+      .map(m => ({
+        id: m.id,
+        ejercicioId: m.ejercicioId,
+        nombre: (ejMap.get(m.ejercicioId) && ejMap.get(m.ejercicioId).nombre) || m.nombre || 'Movilidad',
+        series: m.series || 2,
+        reps: m.reps || '12',
+        pesoKg: Number(m.pesoKg) || 0,
+        notas: m.notas || '',
+        completado: Boolean(m.completado),
+        esSesionItem: false,
+        ejercicio: ejMap.get(m.ejercicioId) || { id: m.ejercicioId, nombre: m.nombre || 'Movilidad', grupoMuscular: 'movilidad', equipo: 'corporal' }
+      }));
+    const movSeen = new Set(movList.map(m => m.ejercicioId));
+    sesionItemsHoy
+      .filter(item => (item.bloque === 'movilidad' || item.segmento === 'movilidad') && !excluidosMap[item.ejercicioId] && !movSeen.has(item.ejercicioId))
+      .forEach(item => {
+        const ejObj = ejMap.get(item.ejercicioId) || { id: item.ejercicioId, nombre: 'Movilidad', grupoMuscular: 'movilidad', equipo: 'corporal' };
+        movList.push({
+          id: item.id,
+          ejercicioId: item.ejercicioId,
+          nombre: ejObj.nombre,
+          series: item.seriesObjetivo || 2,
+          reps: item.repsObjetivo || '12',
+          pesoKg: Number(item.pesoObjetivo) || 0,
+          notas: item.notas || '',
+          completado: Boolean(item.completado),
+          esSesionItem: true,
+          creadoPorDocente: Boolean(item.creadoPorDocente),
+          ejercicio: ejObj
+        });
+      });
+
+    // 3. Fuerza A, Fuerza B y Cierre
+    const fuerzaMap = new Map();
+    if (rutinaHoy && Array.isArray(rutinaHoy.ejercicios)) {
+      rutinaHoy.ejercicios
+        .filter(re => !excluidosMap[re.ejercicioId])
+        .forEach(re => {
+          const ejObj = ejMap.get(re.ejercicioId) || { id: re.ejercicioId, nombre: re.nombre || 'Ejercicio', grupoMuscular: 'general', equipo: 'barra' };
+          const bloque = ['A', 'B', 'cierre'].includes(re.bloque) ? re.bloque : 'A';
+          fuerzaMap.set(re.ejercicioId, {
+            ejercicioId: re.ejercicioId,
+            nombre: ejObj.nombre,
+            bloque,
+            seriesObjetivo: re.seriesObjetivo || 3,
+            repsObjetivo: re.repsObjetivo || '8-10',
+            pesoObjetivo: 0,
+            notas: re.notaProfesor || '',
+            sesionItemId: '',
+            seriesHoy: seriesHoyMap.get(re.ejercicioId) || [],
+            ejercicio: ejObj
+          });
+        });
+    }
+
+    sesionItemsHoy
+      .filter(item => !excluidosMap[item.ejercicioId] && item.bloque !== 'activacion' && item.bloque !== 'movilidad' && item.segmento !== 'activacion' && item.segmento !== 'movilidad')
+      .forEach(item => {
+        const ejObj = ejMap.get(item.ejercicioId) || { id: item.ejercicioId, nombre: 'Ejercicio', grupoMuscular: 'general', equipo: 'barra' };
+        const bloque = ['A', 'B', 'cierre'].includes(item.bloque) ? item.bloque : 'A';
+        const prev = fuerzaMap.get(item.ejercicioId);
+        fuerzaMap.set(item.ejercicioId, {
+          ejercicioId: item.ejercicioId,
+          nombre: ejObj.nombre,
+          bloque,
+          seriesObjetivo: item.seriesObjetivo || (prev && prev.seriesObjetivo) || 3,
+          repsObjetivo: item.repsObjetivo || (prev && prev.repsObjetivo) || '8-10',
+          pesoObjetivo: Number(item.pesoObjetivo) || 0,
+          notas: item.notas !== undefined && item.notas !== '' ? item.notas : ((prev && prev.notas) || ''),
+          sesionItemId: item.id,
+          creadoPorDocente: Boolean(item.creadoPorDocente),
+          seriesHoy: seriesHoyMap.get(item.ejercicioId) || [],
+          ejercicio: ejObj
+        });
+      });
+
+    seriesHoyMap.forEach((sList, ejId) => {
+      if (fuerzaMap.has(ejId) || excluidosMap[ejId]) return;
+      const ejObj = ejMap.get(ejId);
+      if (ejObj && ejObj.grupoMuscular !== 'activacion' && ejObj.grupoMuscular !== 'movilidad') {
+        fuerzaMap.set(ejId, {
+          ejercicioId: ejId,
+          nombre: ejObj.nombre,
+          bloque: 'A',
+          seriesObjetivo: ejObj.seriesSugeridas || 3,
+          repsObjetivo: ejObj.repsSugeridas || '8-10',
+          pesoObjetivo: 0,
+          notas: '',
+          sesionItemId: '',
+          seriesHoy: sList,
+          ejercicio: ejObj
+        });
+      }
+    });
+
+    let fuerzaList = Array.from(fuerzaMap.values());
+    if (entId) {
+      fuerzaList = Engine.aplicarOrdenSesion(state, entId, fuerzaList);
+    }
+
+    return {
+      fecha: fechaISO,
+      entrenamientoId: entId,
+      enSesionActiva: Boolean(entHoy && state.entrenamientoActivoId === entHoy.id),
+      rutinaNombre: rutinaHoy ? rutinaHoy.nombre : '',
+      modulos: {
+        activacion: Array.from(actMap.values()),
+        movilidad: movList,
+        A: fuerzaList.filter(x => x.bloque === 'A'),
+        B: fuerzaList.filter(x => x.bloque === 'B'),
+        cierre: fuerzaList.filter(x => x.bloque === 'cierre')
+      }
+    };
+  };
+
+  /**
+   * Prescribe, edita o reubica un ejercicio del día del alumno desde la vista Docente.
+   */
+  Engine.docenteGuardarEjercicioDelDia = function (state, opts = {}) {
+    const ejercicioId = opts && opts.ejercicioId;
+    if (!ejercicioId) return state;
+
+    const ahora = Date.now();
+    const fecha = opts.fecha || Engine.todayISO();
+    const bloqueValido = ['activacion', 'movilidad', 'A', 'B', 'cierre'].includes(opts.bloque) ? opts.bloque : 'A';
+    const segmento = bloqueValido === 'activacion' ? 'activacion' : (bloqueValido === 'movilidad' ? 'movilidad' : 'entrenamiento');
+
+    const entHoy = findEntrenamientoDelDia(state, fecha);
+    const entId = entHoy ? entHoy.id : null;
+    const planKey = 'plan_' + fecha;
+
+    const excluidosHoy = { ...(state.ejerciciosExcluidosHoy || {}) };
+    [planKey, entId].filter(Boolean).forEach(k => {
+      if (excluidosHoy[k] && excluidosHoy[k][ejercicioId]) {
+        const copyMap = { ...excluidosHoy[k] };
+        delete copyMap[ejercicioId];
+        excluidosHoy[k] = copyMap;
+      }
+    });
+
+    const activacionesExcluidas = { ...(state.activacionesExcluidas || {}) };
+    if (bloqueValido === 'activacion') {
+      delete activacionesExcluidas[ejercicioId];
+    } else if ((Engine.EJERCICIOS_ACTIVACION_BASE || []).some(a => a.id === ejercicioId)) {
+      activacionesExcluidas[ejercicioId] = true;
+    }
+
+    const seriesObjetivo = Number(opts.seriesObjetivo) || (bloqueValido === 'activacion' || bloqueValido === 'movilidad' ? 2 : 3);
+    const repsObjetivo = String(opts.repsObjetivo || (bloqueValido === 'activacion' || bloqueValido === 'movilidad' ? '12' : '8-12')).trim();
+    const pesoObjetivo = Number(opts.pesoObjetivo) || 0;
+    const notas = String(opts.notas || '').trim();
+    const movId = opts.movId || '';
+
+    let movilidad = Array.isArray(state.movilidad) ? [...state.movilidad] : [];
+    let matchedMov = false;
+    if (movId) {
+      movilidad = movilidad.map(m => {
+        if (m.id === movId && !m.deleted) {
+          matchedMov = true;
+          if (bloqueValido === 'movilidad') {
+            return {
+              ...m,
+              series: seriesObjetivo,
+              reps: repsObjetivo,
+              pesoKg: pesoObjetivo,
+              notas,
+              updatedAt: ahora
+            };
+          }
+          return { ...m, deleted: true, updatedAt: ahora };
+        }
+        return m;
+      });
+    }
+
+    const lista = Array.isArray(state.ejerciciosSesionHoy) ? [...state.ejerciciosSesionHoy] : [];
+    if (!(bloqueValido === 'movilidad' && matchedMov)) {
+      const idx = lista.findIndex(x =>
+        !x.deleted &&
+        x.ejercicioId === ejercicioId &&
+        (entId ? (x.entrenamientoId === entId || (!x.entrenamientoId && x.fechaPlan === fecha)) : (!x.entrenamientoId && x.fechaPlan === fecha))
+      );
+      if (idx !== -1) {
+        lista[idx] = {
+          ...lista[idx],
+          entrenamientoId: entId,
+          fechaPlan: fecha,
+          segmento,
+          bloque: bloqueValido,
+          seriesObjetivo,
+          repsObjetivo,
+          pesoObjetivo,
+          notas,
+          creadoPorDocente: true,
+          updatedAt: ahora
+        };
+      } else {
+        lista.push({
+          id: Engine.generateId('es'),
+          entrenamientoId: entId,
+          fechaPlan: fecha,
+          ejercicioId,
+          segmento,
+          bloque: bloqueValido,
+          seriesObjetivo,
+          repsObjetivo,
+          pesoObjetivo,
+          notas,
+          completado: false,
+          creadoPorDocente: true,
+          deleted: false,
+          updatedAt: ahora
+        });
+      }
+    }
+
+    return {
+      ...state,
+      movilidad,
+      movilidadSesion: movilidad,
+      activacionesExcluidas,
+      ejerciciosExcluidosHoy: excluidosHoy,
+      ejerciciosSesionHoy: lista,
+      updatedAt: ahora
+    };
+  };
+
+  /**
+   * Quita un ejercicio del día del alumno desde la vista Docente sin borrar series ya cargadas.
+   */
+  Engine.docenteQuitarEjercicioDelDia = function (state, opts = {}) {
+    const ejercicioId = opts && opts.ejercicioId;
+    if (!ejercicioId) return state;
+
+    const ahora = Date.now();
+    const fecha = opts.fecha || Engine.todayISO();
+    const movId = opts.movId || '';
+    const bloque = opts.bloque || '';
+    const entHoy = findEntrenamientoDelDia(state, fecha);
+    const entId = entHoy ? entHoy.id : null;
+
+    const lista = (state.ejerciciosSesionHoy || []).map(x => {
+      const matchEnt = entId ? (x.entrenamientoId === entId || (!x.entrenamientoId && x.fechaPlan === fecha)) : (!x.entrenamientoId && x.fechaPlan === fecha);
+      if (!x.deleted && x.ejercicioId === ejercicioId && matchEnt) {
+        return { ...x, deleted: true, updatedAt: ahora };
+      }
+      return x;
+    });
+
+    const movilidad = (state.movilidad || []).map(m => {
+      if (!m.deleted && ((movId && m.id === movId) || (bloque === 'movilidad' && m.fecha === fecha && m.ejercicioId === ejercicioId))) {
+        return { ...m, deleted: true, updatedAt: ahora };
+      }
+      return m;
+    });
+
+    const activacionesExcluidas = { ...(state.activacionesExcluidas || {}) };
+    if ((!bloque || bloque === 'activacion') && (Engine.EJERCICIOS_ACTIVACION_BASE || []).some(a => a.id === ejercicioId)) {
+      activacionesExcluidas[ejercicioId] = true;
+    }
+
+    const excluidosHoy = { ...(state.ejerciciosExcluidosHoy || {}) };
+    const planKey = 'plan_' + fecha;
+    excluidosHoy[planKey] = { ...(excluidosHoy[planKey] || {}), [ejercicioId]: true };
+    if (entId) {
+      excluidosHoy[entId] = { ...(excluidosHoy[entId] || {}), [ejercicioId]: true };
+    }
+
+    return {
+      ...state,
+      ejerciciosSesionHoy: lista,
+      movilidad,
+      movilidadSesion: movilidad,
+      activacionesExcluidas,
+      ejerciciosExcluidosHoy: excluidosHoy,
+      updatedAt: ahora
+    };
+  };
+
+  /**
+   * Construye un patch seguro del docente (ejercicios del día, rutinas y observaciones; nunca fotos) para sincronizar con el alumno.
+   */
+  Engine.construirPatchDocente = function (stateAlumno, coachName = 'Profesor', fechaISO = Engine.todayISO()) {
+    if (!stateAlumno) return null;
+    const entHoy = findEntrenamientoDelDia(stateAlumno, fechaISO);
+    const entId = entHoy ? entHoy.id : null;
+    const planKey = 'plan_' + fechaISO;
+    const excluidosObj = stateAlumno.ejerciciosExcluidosHoy || {};
+    const excluidosDia = {
+      ...(excluidosObj[planKey] || {}),
+      ...((entId && excluidosObj[entId]) || {})
+    };
+
+    const ejerciciosDia = (stateAlumno.ejerciciosSesionHoy || []).filter(
+      x => x && ((entId && x.entrenamientoId === entId) || x.fechaPlan === fechaISO)
+    );
+    const movilidadDia = (stateAlumno.movilidad || []).filter(m => m && m.fecha === fechaISO);
+    const observacionesDocente = (stateAlumno.observaciones || []).filter(o => o && o.rolAutor === 'profesor');
+    const catalogIds = new Set((Engine.CATALOGO_EJERCICIOS || []).map(e => e.id));
+    const ejerciciosCustom = (stateAlumno.ejercicios || []).filter(e => e && e.id && !catalogIds.has(e.id));
+
+    return {
+      version: 1,
+      patchId: Engine.generateId('cp'),
+      fecha: fechaISO,
+      coachName: String(coachName || 'Profesor').trim() || 'Profesor',
+      updatedAt: Date.now(),
+      ejerciciosDia,
+      activacionesExcluidas: { ...(stateAlumno.activacionesExcluidas || {}) },
+      excluidosDia,
+      movilidadDia,
+      rutinas: Array.isArray(stateAlumno.rutinas) ? stateAlumno.rutinas : [],
+      observacionesDocente,
+      ejerciciosCustom
+    };
+  };
+
+  /**
+   * Aplica cambios enviados por el docente al estado del alumno sin tocar series, readiness, check-ins ni fotos locales.
+   */
+  Engine.aplicarPatchDocente = function (state, patch) {
+    if (!state || !patch || !patch.updatedAt) return state;
+    if (Number(patch.updatedAt) <= Number(state.lastCoachPatchAt || 0)) return state;
+
+    const ahora = Date.now();
+
+    const mergeById = (localArr, remoteArr, mapFn = null) => {
+      const map = new Map();
+      (Array.isArray(localArr) ? localArr : []).forEach(item => {
+        if (item && item.id) map.set(item.id, item);
+      });
+      (Array.isArray(remoteArr) ? remoteArr : []).forEach(rem => {
+        if (!rem || !rem.id) return;
+        const prev = map.get(rem.id);
+        if (!prev || Number(rem.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+          map.set(rem.id, mapFn ? mapFn(prev, rem) : rem);
+        }
+      });
+      return Array.from(map.values());
+    };
+
+    const rutinas = Array.isArray(patch.rutinas) ? mergeById(state.rutinas, patch.rutinas) : (state.rutinas || []);
+    const observaciones = Array.isArray(patch.observacionesDocente)
+      ? mergeById(state.observaciones, patch.observacionesDocente)
+      : (state.observaciones || []);
+    const ejercicios = Array.isArray(patch.ejerciciosCustom)
+      ? mergeById(state.ejercicios, patch.ejerciciosCustom)
+      : (state.ejercicios || []);
+
+    let ejerciciosSesionHoy = Array.isArray(state.ejerciciosSesionHoy) ? [...state.ejerciciosSesionHoy] : [];
+    let movilidad = Array.isArray(state.movilidad) ? [...state.movilidad] : [];
+    const activacionesExcluidas = { ...(state.activacionesExcluidas || {}) };
+    const excluidosHoy = { ...(state.ejerciciosExcluidosHoy || {}) };
+
+    if (patch.fecha === Engine.todayISO()) {
+      const entHoy = findEntrenamientoDelDia(state, patch.fecha);
+      const entId = entHoy ? entHoy.id : null;
+
+      if (patch.activacionesExcluidas && typeof patch.activacionesExcluidas === 'object') {
+        Object.keys(patch.activacionesExcluidas).forEach(k => {
+          if (patch.activacionesExcluidas[k]) activacionesExcluidas[k] = true;
+        });
+      }
+
+      if (patch.excluidosDia && typeof patch.excluidosDia === 'object') {
+        const planKey = 'plan_' + patch.fecha;
+        excluidosHoy[planKey] = { ...(excluidosHoy[planKey] || {}), ...patch.excluidosDia };
+        if (entId) {
+          excluidosHoy[entId] = { ...(excluidosHoy[entId] || {}), ...patch.excluidosDia };
+        }
+      }
+
+      if (Array.isArray(patch.ejerciciosDia)) {
+        patch.ejerciciosDia.forEach(rem => {
+          if (!rem || !rem.ejercicioId) return;
+          const idx = ejerciciosSesionHoy.findIndex(x =>
+            x &&
+            x.ejercicioId === rem.ejercicioId &&
+            (entId ? (x.entrenamientoId === entId || (!x.entrenamientoId && x.fechaPlan === patch.fecha)) : (!x.entrenamientoId && x.fechaPlan === patch.fecha))
+          );
+          if (idx !== -1) {
+            const prev = ejerciciosSesionHoy[idx];
+            if (Number(rem.updatedAt || 0) >= Number(prev.updatedAt || 0) || rem.creadoPorDocente) {
+              const keepDone = !rem.deleted && Boolean(prev.completado || rem.completado);
+              ejerciciosSesionHoy[idx] = {
+                ...rem,
+                id: prev.id || rem.id,
+                entrenamientoId: entId,
+                fechaPlan: patch.fecha,
+                completado: keepDone
+              };
+            }
+          } else {
+            ejerciciosSesionHoy.push({
+              ...rem,
+              entrenamientoId: entId,
+              fechaPlan: patch.fecha
+            });
+          }
+          if (!rem.deleted) {
+            if (rem.bloque === 'activacion') {
+              delete activacionesExcluidas[rem.ejercicioId];
+            }
+            const planKey2 = 'plan_' + patch.fecha;
+            if (excluidosHoy[planKey2]) delete excluidosHoy[planKey2][rem.ejercicioId];
+            if (entId && excluidosHoy[entId]) delete excluidosHoy[entId][rem.ejercicioId];
+          }
+        });
+      }
+
+      if (Array.isArray(patch.movilidadDia)) {
+        movilidad = mergeById(movilidad, patch.movilidadDia, (prev, rem) => ({
+          ...rem,
+          completado: !rem.deleted && Boolean((prev && prev.completado) || rem.completado)
+        }));
+      }
+    }
+
+    return {
+      ...state,
+      rutinas,
+      observaciones,
+      ejercicios,
+      ejerciciosSesionHoy,
+      movilidad,
+      movilidadSesion: movilidad,
+      activacionesExcluidas,
+      ejerciciosExcluidosHoy: excluidosHoy,
+      lastCoachPatchAt: Number(patch.updatedAt),
+      lastCoachName: patch.coachName || 'Profesor',
+      lastCoachFecha: patch.fecha || '',
       updatedAt: ahora
     };
   };

@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.13.0';
+  const APP_VERSION = '3.14.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -27,8 +27,14 @@
   function getAutoLayoutMode() {
     const user = Store.user;
     if (!user) return 'auth';
-    if (user.role === 'profesor') return 'pc-profesor';
+    if (user.esDocente && user.vistaActiva === 'docente') {
+      return window.innerWidth >= 960 ? 'pc-docente' : 'phone-docente';
+    }
     return window.innerWidth >= 960 ? 'pc-alumno' : 'phone-alumno';
+  }
+
+  function isDocenteView() {
+    return layoutMode === 'phone-docente' || layoutMode === 'pc-docente';
   }
 
   // Modo de visualización en pantalla adaptado estrictamente según dispositivo
@@ -217,6 +223,8 @@
 
   // Estado del panel del Profesor (alumno seleccionado actualmente)
   let selectedAlumnoUsername = null;
+  let docenteSubTab = 'hoy'; // 'hoy' | 'historico' | 'rutinas' | 'salud'
+  let docenteSyncStatus = '';
 
   // Apariencia: presets de acento, color de fondo (por tema) y estilo de fondo
   const ACCENT_PRESETS = [
@@ -1476,6 +1484,11 @@
             </button>
             <button type="button" class="btn-secondary btn-sm" data-action="finish-workout" data-entrenamiento-id="${h(entActivo.id)}">Terminar</button>
           </div>
+          ${state.lastCoachPatchAt && state.lastCoachFecha === Engine.todayISO() ? `
+            <div class="docente-plan-banner">
+              ${renderIcon('user')} <span>Plan de hoy actualizado por <strong>${h(state.lastCoachName || 'tu profe')}</strong></span>
+            </div>
+          ` : ''}
 
           <div class="workout-stepper" role="tablist">
             ${[
@@ -2512,6 +2525,40 @@
         </div>
 
         <div class="settings-list onepage-scroll-list">
+          <div class="list-row" style="cursor: default;">
+            <span class="list-row-icon">${renderIcon('user')}</span>
+            <span class="list-row-text">
+              <strong>Modo Docente / Profesor</strong>
+              <small>${user && user.esDocente ? 'Podés alternar entre Mi entreno y Docente' : 'Activá esta vista para seguir y editar alumnos por código'}</small>
+            </span>
+            <button type="button" class="modulo-switch" data-action="toggle-modo-docente" role="switch" aria-checked="${Boolean(user && user.esDocente)}" style="min-height: 28px; padding: 0;">
+              <span class="switch ${user && user.esDocente ? 'on' : ''}"><i></i></span>
+            </button>
+          </div>
+          ${user && user.esDocente ? `
+            <button type="button" class="list-row" data-action="switch-vista-activa" data-vista="docente">
+              <span class="list-row-icon">${renderIcon('clipboard')}</span>
+              <span class="list-row-text"><strong>Abrir vista Docente</strong><small>Ver histórico y editar el día de tus alumnos</small></span>
+              ${renderIcon('arrowRight')}
+            </button>
+          ` : ''}
+          <div class="list-row" style="cursor: default;">
+            <span class="list-row-icon">${renderIcon('refresh')}</span>
+            <span class="list-row-text">
+              <strong>Compartir con mi docente</strong>
+              <small>${user && user.compartirConDocente !== false ? `Activo con código ${h(state.codigoAlumno)} · Fotos locales privadas` : 'Pausado · Tu docente no recibe actualizaciones'}</small>
+            </span>
+            <button type="button" class="modulo-switch" data-action="toggle-share-docente" role="switch" aria-checked="${user && user.compartirConDocente !== false}" style="min-height: 28px; padding: 0;">
+              <span class="switch ${user && user.compartirConDocente !== false ? 'on' : ''}"><i></i></span>
+            </button>
+          </div>
+          ${user && user.compartirConDocente !== false ? `
+            <button type="button" class="list-row" data-action="sync-alumno-now">
+              <span class="list-row-icon">${renderIcon('upload')}</span>
+              <span class="list-row-text"><strong>Sincronizar ahora con mi docente</strong><small>Sube tu histórico y baja cambios del profe</small></span>
+              ${renderIcon('arrowRight')}
+            </button>
+          ` : ''}
           <button type="button" class="list-row" data-action="open-apariencia-modal">
             <span class="list-row-icon">${renderIcon('palette')}</span>
             <span class="list-row-text"><strong>Apariencia</strong><small>Tema ${themeLabel.toLowerCase()}, colores y fondo</small></span>
@@ -2569,267 +2616,440 @@
   }
 
   // ==========================================
-  // 7. INTERFAZ DEL PROFESOR (PC DESKTOP CRM CLÍNICO EN MODO CLARO)
+  // 7. INTERFAZ DEL DOCENTE (MÓVIL 390px + PC · HISTÓRICO Y EDICIÓN DEL DÍA)
   // ==========================================
-  function renderTrainerPCInterface() {
-    const todosAlumnos = Store.getTodosLosAlumnos();
+  function getDocenteListaAlumnos(user) {
     const vinculados = Store.getAlumnosVinculados();
+    if (vinculados.length > 0) return vinculados;
+    // Solo la cuenta demo dedicada "profesor" cae al índice local si aún no vinculó ninguno
+    if (user && user.role === 'profesor') {
+      return Store.getTodosLosAlumnos().map(u => ({
+        username: u.username,
+        displayName: u.displayName,
+        codigoAlumno: u.codigoAlumno,
+        state: Store.getUserState(u.username)
+      }));
+    }
+    return [];
+  }
 
-    // Seleccionar por defecto el primer alumno vinculado o disponible
-    const listaAlumnos = vinculados.length > 0 ? vinculados : todosAlumnos.map(u => ({
-      username: u.username,
-      displayName: u.displayName,
-      codigoAlumno: u.codigoAlumno,
-      state: Store.getUserState(u.username)
-    }));
+  function renderDocenteRosterControls(listaAlumnos, alumnoActivo, esMovil = false) {
+    if (listaAlumnos.length === 0) return '';
+    if (esMovil) {
+      return `
+        <div class="docente-roster-strip">
+          ${listaAlumnos.map(al => {
+            const isSel = alumnoActivo && al.username === alumnoActivo.username;
+            const lastReadiness = (al.state.readinessLogs || []).filter(r => !r.deleted)[0];
+            const tieneAlerta = lastReadiness && (lastReadiness.estres >= 4 || lastReadiness.energia <= 2 || lastReadiness.dolorArticular);
+            return `
+              <button type="button" class="docente-roster-chip ${isSel ? 'active' : ''}" data-action="trainer-select-alumno" data-username="${h(al.username)}">
+                <span class="docente-chip-name">${h(al.displayName)}</span>
+                <span class="docente-chip-code">${h(al.codigoAlumno)}${tieneAlerta ? ' · !' : ''}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+    return `
+      <div class="pc-nav-list" style="margin-top: 8px;">
+        ${listaAlumnos.map(al => {
+          const isSel = alumnoActivo && al.username === alumnoActivo.username;
+          const lastReadiness = (al.state.readinessLogs || []).filter(r => !r.deleted)[0];
+          const tieneAlerta = lastReadiness && (lastReadiness.estres >= 4 || lastReadiness.energia <= 2 || lastReadiness.dolorArticular);
+          return `
+            <button type="button" class="pc-nav-btn ${isSel ? 'active' : ''}" data-action="trainer-select-alumno" data-username="${h(al.username)}" style="justify-content: space-between;">
+              <div>
+                <div style="font-weight: 800; font-size: 13px;">${h(al.displayName)}</div>
+                <div style="font-size: 11px; font-family: var(--font-mono); opacity: 0.8;">${h(al.codigoAlumno)}</div>
+              </div>
+              ${tieneAlerta ? `<span class="badge badge-rose">Alerta</span>` : `<span class="badge badge-emerald">Activo</span>`}
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
 
+  function renderDocenteHoyTab(alumnoActivo, stAlumno) {
+    const sesion = Engine.getSesionDelDiaParaDocente(stAlumno, Engine.todayISO());
+    const modulos = [
+      { key: 'activacion', title: 'Activación' },
+      { key: 'movilidad', title: 'Movilidad' },
+      { key: 'A', title: 'Fuerza A' },
+      { key: 'B', title: 'Fuerza B' },
+      { key: 'cierre', title: 'Cierre' }
+    ];
+
+    return `
+      <div class="docente-hoy-wrap">
+        <div class="docente-session-meta">
+          <span>${sesion.enSesionActiva ? 'En sesión activa hoy' : (sesion.rutinaNombre ? `Rutina de hoy: ${h(sesion.rutinaNombre)}` : 'Planificando sesión de hoy')}</span>
+          <span>${h(formatFechaDMY(sesion.fecha))}</span>
+        </div>
+
+        ${modulos.map(mod => {
+          const items = (sesion.modulos && sesion.modulos[mod.key]) || [];
+          const filterGroup = (mod.key === 'activacion' || mod.key === 'movilidad') ? mod.key : 'todos';
+          return `
+            <div class="card modulo-card docente-day-section">
+              <div class="row-between">
+                <span class="section-title">${h(mod.title)} <em>${items.length}</em></span>
+                <button type="button" class="btn-secondary btn-sm"
+                  data-action="open-catalog-picker"
+                  data-mode="docente-day"
+                  data-bloque="${mod.key}"
+                  data-filter-group="${filterGroup}"
+                  data-target-username="${h(alumnoActivo.username)}">
+                  ${renderIcon('plus')} Agregar
+                </button>
+              </div>
+              ${items.length === 0 ? `<p class="empty-hint">Sin ejercicios en ${h(mod.title)}.</p>` : `
+                <div class="docente-ej-list">
+                  ${items.map(item => {
+                    const ejId = item.ejercicioId;
+                    const media = Engine.resolveEjercicioMedia(item.ejercicio || { id: ejId });
+                    const sTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.series || 2) : (item.seriesObjetivo || 3);
+                    const rTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.reps || '12') : (item.repsObjetivo || '8-10');
+                    const pTarget = mod.key === 'movilidad' ? (item.pesoKg || 0) : (item.pesoObjetivo || 0);
+                    const seriesHoy = Array.isArray(item.seriesHoy) ? item.seriesHoy : [];
+                    const ultSerie = seriesHoy.length > 0 ? seriesHoy[seriesHoy.length - 1] : null;
+                    const movId = mod.key === 'movilidad' && !item.esSesionItem ? (item.id || '') : '';
+                    return `
+                      <div class="docente-ej-row">
+                        ${media.illustrationUrl ? `<img class="check-row-img" src="${h(media.illustrationUrl)}" alt="" loading="lazy">` : ''}
+                        <div class="docente-ej-info">
+                          <strong>${h(item.nombre)}</strong>
+                          <small>${String(rTarget).includes('×') ? h(String(rTarget)) : `${sTarget} × ${h(String(rTarget))}`}${pTarget > 0 ? ` · ${pTarget} kg` : ''}</small>
+                          ${item.notas ? `<small class="docente-ej-nota">Nota: ${h(item.notas)}</small>` : ''}
+                          ${ultSerie ? `
+                            <span class="docente-done-tag">Hoy: ${seriesHoy.length} × ${ultSerie.pesoKg} kg × ${ultSerie.reps}</span>
+                          ` : (item.completado ? `<span class="docente-done-tag">✓ Hecho</span>` : '')}
+                        </div>
+                        <div class="docente-ej-actions">
+                          <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(ejId)}" title="Ver técnica">${renderIcon('eye')}</button>
+                          <button type="button" class="btn-icon-action"
+                            data-action="open-docente-edit-ej-dia"
+                            data-target-username="${h(alumnoActivo.username)}"
+                            data-ejercicio-id="${h(ejId)}"
+                            data-mov-id="${h(movId)}"
+                            data-bloque="${h(mod.key)}"
+                            data-nombre="${h(item.nombre)}"
+                            data-series="${h(String(sTarget))}"
+                            data-reps="${h(String(rTarget))}"
+                            data-peso="${h(String(pTarget))}"
+                            data-notas="${h(item.notas || '')}"
+                            title="Editar ejercicio del día">${renderIcon('edit')}</button>
+                          <button type="button" class="btn-icon-action danger"
+                            data-action="docente-remove-ej-dia"
+                            data-target-username="${h(alumnoActivo.username)}"
+                            data-ejercicio-id="${h(ejId)}"
+                            data-mov-id="${h(movId)}"
+                            data-bloque="${h(mod.key)}"
+                            title="Quitar del día">${renderIcon('x')}</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderDocenteRutinasTab(alumnoActivo, stAlumno) {
+    const rutinas = (stAlumno.rutinas || []).filter(r => !r.deleted);
+    return `
+      <div class="docente-hoy-wrap">
+        <div class="row-between">
+          <h3 class="card-title">Rutinas (${rutinas.length})</h3>
+          <button type="button" class="btn-primary btn-sm" data-action="open-rutina-builder" data-target-username="${h(alumnoActivo.username)}">
+            ${renderIcon('plus')} Nueva rutina
+          </button>
+        </div>
+        ${rutinas.length === 0 ? `
+          <div class="card card-flat" style="text-align: center; padding: 20px;">
+            <p class="empty-hint">Todavía no tiene rutinas base. Podés crearle una o editarle directo el módulo <strong>Hoy</strong>.</p>
+          </div>
+        ` : rutinas.map(r => `
+          <div class="card rutina-card">
+            <div class="row-between">
+              <div class="rutina-row-text">
+                <strong>${h(r.nombre)}</strong>
+                <small>${(r.dias || []).map(d => h(d.slice(0, 3))).join(' · ')}${(r.dias || []).length ? ' · ' : ''}${h(r.horario || '19:00')} hs</small>
+              </div>
+              <div class="row-gap">
+                <button type="button" class="btn-secondary btn-sm" data-action="open-catalog-picker" data-mode="append-to-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}">+ Ej.</button>
+                <button type="button" class="btn-icon-action" data-action="edit-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}" title="Editar">${renderIcon('edit')}</button>
+                <button type="button" class="btn-icon-action danger" data-action="delete-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}" title="Borrar">${renderIcon('trash')}</button>
+              </div>
+            </div>
+            ${(r.ejercicios || []).length === 0 ? '' : `
+              <div class="rutina-ej-list">
+                ${r.ejercicios.map((re, idx) => {
+                  const ej = (stAlumno.ejercicios || []).find(e => e.id === re.ejercicioId)
+                    || Engine.CATALOGO_EJERCICIOS.find(e => e.id === re.ejercicioId)
+                    || { nombre: re.nombre || re.ejercicioId };
+                  return `
+                    <div class="rutina-ej">
+                      <button type="button" class="rutina-ej-name" data-action="view-ejercicio" data-ejercicio-id="${h(re.ejercicioId)}">${idx + 1}. ${h(ej.nombre)}</button>
+                      <span class="rutina-ej-meta">${re.seriesObjetivo}×${h(re.repsObjetivo)}</span>
+                      <button type="button" class="rutina-ej-x" data-action="remove-ej-from-rutina" data-rutina-id="${h(r.id)}" data-index="${idx}" data-target-username="${h(alumnoActivo.username)}" title="Quitar">${renderIcon('x')}</button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderDocenteSaludTab(alumnoActivo, stAlumno) {
+    const cal = Engine.computeCalendarioSaludMes(stAlumno, saludCalYear, saludCalMonth);
+    const blanks = Array.from({ length: cal.primerDiaSemana }, () => '<span class="cal-blank"></span>').join('');
+    const logs = (stAlumno.readinessLogs || []).filter(r => !r.deleted).slice(0, 12);
+    const obs = (stAlumno.observaciones || []).filter(o => !o.deleted);
+    return `
+      <div class="docente-hoy-wrap">
+        <div class="card card-flat">
+          <div class="row-between">
+            <strong style="font-size: 14px;">Ficha física</strong>
+            <span class="badge badge-blue">${h(stAlumno.codigoAlumno)}</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-muted); line-height: 1.5;">
+            Peso: <strong>${h(stAlumno.perfil.pesoKg || '—')} kg</strong> ·
+            Altura: <strong>${h(stAlumno.perfil.alturaCm || '—')} cm</strong> ·
+            Días: <strong>${(stAlumno.perfil.diasSemana || []).length > 0 ? stAlumno.perfil.diasSemana.map(h).join(', ') : 'A definir'}</strong> ·
+            Horario: <strong>${h(stAlumno.perfil.horarioHabitual || '19:00')} hs</strong>
+          </p>
+          ${stAlumno.perfil.lesiones ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700;">Antecedentes: ${h(stAlumno.perfil.lesiones)}</p>` : ''}
+        </div>
+
+        <div class="card card-flat salud-cal-card">
+          <div class="cal-header">
+            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="-1" aria-label="Mes anterior">${renderIcon('arrowLeft')}</button>
+            <div class="cal-header-title"><strong>${h(cal.labelMes)} · ${cal.diasGymMes} gym</strong></div>
+            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="1" aria-label="Mes siguiente">${renderIcon('arrowRight')}</button>
+          </div>
+          <div class="cal-weekdays" aria-hidden="true"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+          <div class="cal-grid">
+            ${blanks}
+            ${cal.dias.map(d => `
+              <div class="cal-day cal-${d.nivelColor} ${d.asistioGym ? 'has-gym' : ''} ${d.esHoy ? 'is-today' : ''} ${d.esFuturo ? 'is-future' : ''}">
+                <span class="cal-num">${d.dia}</span>
+                ${d.asistioGym ? `<span class="cal-check" aria-hidden="true">${renderIcon('check')}</span>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card card-flat" style="gap: 8px;">
+          <h3 class="card-title">Observaciones del profesor</h3>
+          <form data-action="trainer-add-observacion" data-target-username="${h(alumnoActivo.username)}" style="display: flex; flex-direction: column; gap: 8px;">
+            <select id="trainer-obs-cat" class="form-input">
+              <option value="Ajuste Biomecánico">Ajuste Biomecánico</option>
+              <option value="Alerta Clínica">Alerta Clínica</option>
+              <option value="Planificación de Carga">Planificación de Carga</option>
+              <option value="Nutrición / Descanso">Nutrición / Descanso</option>
+            </select>
+            <input type="text" id="trainer-obs-text" class="form-input" placeholder="Indicaciones para el alumno..." required>
+            <button type="submit" class="btn-primary btn-sm">+ Guardar observación</button>
+          </form>
+          ${obs.length === 0 ? `<p class="empty-hint">Sin observaciones todavía.</p>` : obs.slice(0, 6).map(o => `
+            <div class="timeline-item">
+              <div class="row-between" style="font-size: 11px; color: var(--text-dim);">
+                <strong>${h(o.autor)} · ${h(o.categoria)}</strong>
+                <span>${h(o.fecha)} ${h(o.hora)}</span>
+              </div>
+              <p style="font-size: 12.5px; margin-top: 3px;">${h(o.texto)}</p>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="card card-flat" style="gap: 8px;">
+          <h3 class="card-title">Reportes psicofísicos recientes</h3>
+          ${logs.length === 0 ? `<p class="empty-hint">Sin registros de salud aún.</p>` : logs.map(l => `
+            <div style="background: var(--bg-elevated); border-left: 3px solid ${l.estres >= 4 || l.dolorArticular ? 'var(--accent-rose)' : 'var(--accent-emerald)'}; padding: 8px 10px; border-radius: 10px; font-size: 12px;">
+              <div class="row-between"><strong>${h(formatFechaDMY(l.fecha))}</strong><span>Energía ${l.energia}/5 · Estrés ${l.estres}/5</span></div>
+              ${l.zonaDolor ? `<p style="color: var(--accent-rose); font-weight: 700; margin-top: 2px;">Dolor: ${h(l.zonaDolor)}</p>` : ''}
+              ${l.observacionAlumno ? `<p style="color: var(--text-muted); margin-top: 2px;">"${h(l.observacionAlumno)}"</p>` : ''}
+            </div>
+          `).join('')}
+        </div>
+
+        <p class="local-privacy-note" style="margin: 0;">
+          ${renderIcon('lock')}
+          <span>Las fotos personales del alumno son 100% privadas en su teléfono y nunca se muestran al docente.</span>
+        </p>
+      </div>
+    `;
+  }
+
+  function renderDocenteAlumnoWorkspace(alumnoActivo, stAlumno, isMobile = false) {
+    if (!alumnoActivo || !stAlumno) {
+      return `
+        <div class="card docente-empty-card">
+          <h2 style="font-size: 17px;">Vinculá un alumno por código</h2>
+          <p class="empty-hint" style="padding: 4px 0 8px;">Pedile su código único (ej: <strong>GYM-1024</strong>) para ver su histórico y editar sus ejercicios del día.</p>
+          <form data-action="trainer-link-alumno" style="display: flex; flex-direction: column; gap: 8px; text-align: left;">
+            <input type="text" id="trainer-code-input" class="form-input" placeholder="Código ej: GYM-1024" required style="font-family: var(--font-mono); font-weight: 800; text-transform: uppercase;">
+            <input type="text" id="trainer-name-input" class="form-input" placeholder="Nombre del alumno (opcional)">
+            <button type="submit" class="btn-primary">Vincular alumno</button>
+          </form>
+        </div>
+      `;
+    }
+
+    const updatedTxt = stAlumno.updatedAt ? new Date(stAlumno.updatedAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
+    let tabBody = '';
+    if (docenteSubTab === 'historico') {
+      tabBody = renderAlumnoHistoricoSection(stAlumno, alumnoActivo);
+    } else if (docenteSubTab === 'rutinas') {
+      tabBody = renderDocenteRutinasTab(alumnoActivo, stAlumno);
+    } else if (docenteSubTab === 'salud') {
+      tabBody = renderDocenteSaludTab(alumnoActivo, stAlumno);
+    } else {
+      tabBody = renderDocenteHoyTab(alumnoActivo, stAlumno);
+    }
+
+    return `
+      <div class="docente-workspace ${isMobile ? 'docente-workspace-mobile' : ''}">
+        <div class="docente-alumno-head">
+          <div style="min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <strong style="font-size: 16px;">${h(alumnoActivo.displayName)}</strong>
+              <span class="badge badge-blue" style="font-family: var(--font-mono); font-size: 11px;">${h(stAlumno.codigoAlumno)}</span>
+            </div>
+            <small style="color: var(--text-dim); font-size: 11.5px;">${docenteSyncStatus || (updatedTxt ? `Última act. ${updatedTxt}` : 'Sincronizado por código')}</small>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="btn-secondary btn-sm" data-action="docente-refresh-alumno" data-username="${h(alumnoActivo.username)}" data-code="${h(stAlumno.codigoAlumno)}" title="Traer últimos datos de la nube">
+              ${renderIcon('refresh')} Sync
+            </button>
+            <button type="button" class="btn-icon-action danger" data-action="docente-unlink-alumno" data-username="${h(alumnoActivo.username)}" title="Desvincular alumno">
+              ${renderIcon('x')}
+            </button>
+          </div>
+        </div>
+
+        <div class="docente-subtabs" role="tablist">
+          ${[
+            ['hoy', 'Hoy'],
+            ['historico', 'Histórico'],
+            ['rutinas', 'Rutinas'],
+            ['salud', 'Salud']
+          ].map(([k, lbl]) => `
+            <button type="button" class="onepage-tab-btn ${docenteSubTab === k ? 'active' : ''}" data-action="docente-set-tab" data-tab="${k}" role="tab" aria-selected="${docenteSubTab === k}">${lbl}</button>
+          `).join('')}
+        </div>
+
+        <div class="${isMobile ? 'docente-scroll-body' : ''}">
+          ${tabBody}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDocentePhoneLayout(user) {
+    const listaAlumnos = getDocenteListaAlumnos(user);
     if (!selectedAlumnoUsername && listaAlumnos.length > 0) {
       selectedAlumnoUsername = listaAlumnos[0].username;
     }
+    const alumnoActivo = listaAlumnos.find(a => a.username === selectedAlumnoUsername) || listaAlumnos[0] || null;
+    const stAlumno = alumnoActivo ? Store.getUserState(alumnoActivo.username) : null;
 
+    return `
+      <div class="layout-phone-shell">
+        <header class="app-header">
+          <div class="hdr-profile" style="cursor: default;">
+            ${renderAvatar(user, Store.getState(), 38)}
+            <span class="hdr-text">
+              <span class="hdr-kicker">Vista Docente · ${h(nombreCorto(user))}</span>
+              <span class="hdr-title">${alumnoActivo ? h(alumnoActivo.displayName) : 'Mis alumnos'}</span>
+            </span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button type="button" class="btn-secondary btn-sm" data-action="open-link-alumno-modal" style="min-height: 32px; padding: 0 9px; font-size: 12px !important;">
+              ${renderIcon('plus')} Código
+            </button>
+            <button type="button" class="docente-pill-switch active" data-action="switch-vista-activa" data-vista="alumno" title="Volver a mi entrenamiento">
+              Mi entreno
+            </button>
+          </div>
+        </header>
+
+        <main class="view-container" style="flex: 1;">
+          <div class="onepage-view">
+            ${renderDocenteRosterControls(listaAlumnos, alumnoActivo, true)}
+            ${renderDocenteAlumnoWorkspace(alumnoActivo, stAlumno, true)}
+          </div>
+          ${renderJFCopyrightSeal()}
+        </main>
+      </div>
+    `;
+  }
+
+  function renderDocentePCLayout(user) {
+    const listaAlumnos = getDocenteListaAlumnos(user);
+    if (!selectedAlumnoUsername && listaAlumnos.length > 0) {
+      selectedAlumnoUsername = listaAlumnos[0].username;
+    }
     const alumnoActivo = listaAlumnos.find(a => a.username === selectedAlumnoUsername) || listaAlumnos[0] || null;
     const stAlumno = alumnoActivo ? Store.getUserState(alumnoActivo.username) : null;
 
     return `
       <div class="layout-pc-shell">
-        <!-- Sidebar Izquierdo del Profesor: Vinculación por Código y Directorio de Alumnos -->
         <aside class="pc-sidebar">
           <div style="display: flex; flex-direction: column; gap: 16px;">
-            ${renderAppBrand('Panel del Profesor · CRM')}
+            ${renderAppBrand('Vista Docente')}
 
-            <!-- Formulario para Vincular Alumno por Código Único -->
+            <button type="button" class="btn-secondary" data-action="switch-vista-activa" data-vista="alumno">
+              ${renderIcon('bolt')} Volver a Mi entreno
+            </button>
+
             <div style="background: var(--bg-elevated); border: 1px solid var(--border-subtle); padding: 12px; border-radius: var(--radius-md);">
               <label class="form-label" style="color: var(--steel-blue);">+ Vincular Alumno por Código</label>
               <p style="font-size: 11px; color: var(--text-muted); margin: 3px 0 8px;">
-                Pedile a tu alumno su código único (ej: <strong>GYM-1024</strong>) para gestionar su cuenta:
+                Pedile a tu alumno su código único (ej: <strong>GYM-1024</strong>):
               </p>
               <form data-action="trainer-link-alumno" style="display: flex; flex-direction: column; gap: 6px;">
-                <input type="text" id="trainer-code-input" class="form-input" placeholder="Código ej: GYM-1024" required style="font-family: var(--font-mono); font-weight: 800;">
-                <input type="text" id="trainer-name-input" class="form-input" placeholder="Nombre (si es código nuevo)">
-                <button type="submit" class="btn-primary" style="min-height: 38px;">
-                  Vincular Cuenta de Alumno
-                </button>
+                <input type="text" id="trainer-code-input" class="form-input" placeholder="Código ej: GYM-1024" required style="font-family: var(--font-mono); font-weight: 800; text-transform: uppercase;">
+                <input type="text" id="trainer-name-input" class="form-input" placeholder="Nombre (opcional)">
+                <button type="submit" class="btn-primary" style="min-height: 38px;">Vincular Cuenta</button>
               </form>
             </div>
 
-            <!-- Lista de Alumnos Vinculados -->
             <div>
-              <span class="form-label">Directorio de Alumnos (${listaAlumnos.length})</span>
-              <div class="pc-nav-list" style="margin-top: 8px;">
-                ${listaAlumnos.map(al => {
-                  const isSel = alumnoActivo && al.username === alumnoActivo.username;
-                  const lastReadiness = (al.state.readinessLogs || [])[0];
-                  const tieneAlerta = lastReadiness && (lastReadiness.estres >= 4 || lastReadiness.energia <= 2 || lastReadiness.dolorArticular);
-                  return `
-                    <button type="button" class="pc-nav-btn ${isSel ? 'active' : ''}" data-action="trainer-select-alumno" data-username="${h(al.username)}" style="justify-content: space-between;">
-                      <div>
-                        <div style="font-weight: 800; font-size: 13px;">${h(al.displayName)}</div>
-                        <div style="font-size: 11px; font-family: var(--font-mono); opacity: 0.8;">${h(al.codigoAlumno)}</div>
-                      </div>
-                      ${tieneAlerta ? `<span class="badge badge-rose">Alerta</span>` : `<span class="badge badge-emerald">Activo</span>`}
-                    </button>
-                  `;
-                }).join('')}
-              </div>
+              <span class="form-label">Alumnos (${listaAlumnos.length})</span>
+              ${renderDocenteRosterControls(listaAlumnos, alumnoActivo, false)}
             </div>
 
             <button type="button" class="pc-nav-btn" data-action="open-sugerencias-modal">
               ${renderIcon('bulb')}<span>Sugerencias</span>
             </button>
-
             ${renderThemeSelector()}
           </div>
 
           <div style="border-top: 1px solid var(--border-subtle); padding-top: 12px; font-size: 12px; color: var(--text-muted);">
-            <div>Sesión activa: <strong>${h(Store.user ? Store.user.displayName : 'Profesor')}</strong></div>
-            <button type="button" data-action="logout" style="color: var(--accent-rose); font-weight: 800; margin-top: 6px;">
-              Cerrar Sesión
-            </button>
+            <div>Sesión: <strong>${h(user ? user.displayName : 'Docente')}</strong></div>
+            <button type="button" data-action="logout" style="color: var(--accent-rose); font-weight: 800; margin-top: 6px;">Cerrar Sesión</button>
             ${renderJFCopyrightSeal()}
           </div>
         </aside>
 
-        <!-- Área Principal de Trabajo del Profesor sobre el Alumno Seleccionado -->
         <main class="pc-main-workspace">
-          ${!alumnoActivo || !stAlumno ? `
-            <div class="card" style="text-align: center; padding: 40px;">
-              <h2>Vinculá tu primer alumno ingresando su código único en el panel izquierdo</h2>
-            </div>
-          ` : `
-            <div style="display: flex; flex-direction: column; gap: 22px;">
-              <!-- Cabecera Clínica del Alumno Vinculado -->
-              <div class="card" style="border-left: 5px solid var(--steel-blue);">
-                <div class="card-header">
-                  <div>
-                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                      <span class="badge badge-blue" style="font-family: var(--font-mono); font-size: 12px;">CÓDIGO: ${h(stAlumno.codigoAlumno)}</span>
-                      <h2 style="font-size: 20px; font-weight: 800; color: var(--text-main);">Ficha Clínica de ${h(alumnoActivo.displayName)}</h2>
-                    </div>
-                    <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px; line-height: 1.6;">
-                      Peso: <strong>${h(stAlumno.perfil.pesoKg || 'Sin cargar')} kg</strong> ·
-                      Altura: <strong>${h(stAlumno.perfil.alturaCm || 'Sin cargar')} cm</strong> ·
-                      Días que asiste: <strong>${(stAlumno.perfil.diasSemana || []).length > 0 ? stAlumno.perfil.diasSemana.join(', ') : 'A definir'}</strong> ·
-                      Horario: <strong>${h(stAlumno.perfil.horarioHabitual || '19:00')} hs</strong>
-                    </p>
-                    ${stAlumno.perfil.lesiones ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700; margin-top: 2px;">Lesiones/Antecedentes: ${h(stAlumno.perfil.lesiones)}</p>` : ''}
-                  </div>
-
-                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <button type="button" class="btn-primary" data-action="open-rutina-builder" data-target-username="${h(alumnoActivo.username)}" style="width: auto;">
-                      + Crear / Establecer Nueva Rutina al Alumno
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Fila Superior: Gestión de Rutinas del Alumno + Check-in Psicofísico Reciente -->
-              <div class="pc-grid-2">
-                <!-- Columna 1: Rutinas Asignadas al Alumno (Ver, Editar, Agregar Ejercicios del Catálogo) -->
-                <div class="card">
-                  <div class="card-header">
-                    <div>
-                      <span class="badge badge-blue">Sincronización Directa</span>
-                      <h3 class="card-title" style="margin-top: 4px;">Rutinas del Alumno (${(stAlumno.rutinas || []).filter(r => !r.deleted).length})</h3>
-                    </div>
-                    <button type="button" class="btn-secondary" data-action="open-rutina-builder" data-target-username="${h(alumnoActivo.username)}" style="width: auto;">
-                      + Nueva Rutina
-                    </button>
-                  </div>
-
-                  ${(stAlumno.rutinas || []).filter(r => !r.deleted).length === 0 ? `
-                    <div style="padding: 24px; text-align: center; border: 1px dashed var(--border-subtle); border-radius: var(--radius-md); color: var(--text-muted); font-size: 13px;">
-                      Este alumno todavía no tiene rutinas cargadas.<br>
-                      Hacé clic en <strong>"+ Nueva Rutina"</strong> para armarle su plan seleccionando ejercicios del catálogo estandarizado.
-                    </div>
-                  ` : `
-                    <div style="display: flex; flex-direction: column; gap: 12px;">
-                      ${(stAlumno.rutinas || []).filter(r => !r.deleted).map(r => `
-                        <div style="background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; gap: 8px;">
-                          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap;">
-                            <div>
-                              <h4 style="font-size: 15px; font-weight: 800; color: var(--text-main);">${h(r.nombre)}</h4>
-                              <p style="font-size: 12px; color: var(--text-muted);">
-                                ${(r.dias || []).join(', ')} · Turno ${h(r.horario || '19:00')} hs
-                              </p>
-                            </div>
-                            <div style="display: flex; gap: 6px;">
-                              <button type="button" class="btn-secondary" data-action="open-catalog-picker" data-mode="append-to-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}" style="width: auto; min-height: 32px; padding: 0 10px;">
-                                + Sumar Ejercicio
-                              </button>
-                              <button type="button" class="btn-secondary" data-action="edit-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}" style="width: auto; min-height: 32px; padding: 0 10px;">
-                                ${renderIcon('edit')} Editar
-                              </button>
-                              <button type="button" class="btn-secondary" data-action="delete-rutina" data-rutina-id="${h(r.id)}" data-target-username="${h(alumnoActivo.username)}" style="width: auto; min-height: 32px; padding: 0 10px; color: var(--accent-rose);">
-                                ${renderIcon('trash')}
-                              </button>
-                            </div>
-                          </div>
-
-                          <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border-subtle); padding-top: 8px;">
-                            ${(r.ejercicios || []).map((re, idx) => {
-                              const ej = (stAlumno.ejercicios || []).find(e => e.id === re.ejercicioId)
-                                || Engine.CATALOGO_EJERCICIOS.find(e => e.id === re.ejercicioId)
-                                || { nombre: re.nombre || re.ejercicioId };
-                              return `
-                                <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 6px 8px; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 6px;">
-                                  <span><strong style="color: var(--text-main);">${idx + 1}. ${h(ej ? ej.nombre : re.ejercicioId)}</strong></span>
-                                  <div style="display: flex; align-items: center; gap: 8px;">
-                                    <span style="font-family: var(--font-mono); font-weight: 700; color: var(--steel-blue);">${re.seriesObjetivo}×${h(re.repsObjetivo)}</span>
-                                    <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(re.ejercicioId)}" title="Ver ejercicio">${renderIcon('eye')}</button>
-                                    <button type="button" data-action="remove-ej-from-rutina" data-rutina-id="${h(r.id)}" data-index="${idx}" data-target-username="${h(alumnoActivo.username)}" style="color: var(--accent-rose); font-weight: 800;">${renderIcon('x')}</button>
-                                  </div>
-                                </div>
-                              `;
-                            }).join('')}
-                          </div>
-                        </div>
-                      `).join('')}
-                    </div>
-                  `}
-                </div>
-
-                <!-- Columna 2: Crear y Establecer Observaciones Clínicas + Estado Psicofísico del Alumno -->
-                <div style="display: flex; flex-direction: column; gap: 18px;">
-                  <div class="card">
-                    <span class="badge badge-amber">Seguimiento Clínico y Biomecánico</span>
-                    <h3 class="card-title">Establecer Observación para ${h(alumnoActivo.displayName)}</h3>
-                    <form data-action="trainer-add-observacion" data-target-username="${h(alumnoActivo.username)}" style="display: flex; flex-direction: column; gap: 10px;">
-                      <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px;">
-                        <select id="trainer-obs-cat" class="form-input">
-                          <option value="Ajuste Biomecánico">Ajuste Biomecánico</option>
-                          <option value="Alerta Clínica">Alerta Clínica</option>
-                          <option value="Planificación de Carga">Planificación de Carga</option>
-                          <option value="Nutrición / Descanso">Nutrición / Descanso</option>
-                        </select>
-                        <input type="text" id="trainer-obs-text" class="form-input" placeholder="Ej: Bajar 5kg en sentadilla y cuidar rodilla derecha..." required>
-                      </div>
-                      <button type="submit" class="btn-primary">
-                        + Guardar Observación en la Ficha del Alumno
-                      </button>
-                    </form>
-
-                    ${(stAlumno.observaciones || []).filter(o => !o.deleted).length > 0 ? `
-                      <div class="timeline" style="margin-top: 8px; max-height: 220px; overflow-y: auto;">
-                        ${(stAlumno.observaciones || []).filter(o => !o.deleted).map(o => `
-                          <div class="timeline-item">
-                            <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim);">
-                              <strong>${h(o.autor)} · ${h(o.categoria)}</strong>
-                              <span>${h(o.fecha)} ${h(o.hora)}</span>
-                            </div>
-                            <p style="font-size: 13px; margin-top: 4px;">${h(o.texto)}</p>
-                          </div>
-                        `).join('')}
-                      </div>
-                    ` : `<p style="font-size: 12px; color: var(--text-dim);">Aún no hay observaciones clínicas registradas para este alumno.</p>`}
-                  </div>
-
-                  <!-- Estado de Salud Física y Psicológica reportado por el Alumno -->
-                  <div class="card">
-                    <h3 class="card-title">Reportes de Salud Física y Psicológica</h3>
-                    ${(stAlumno.readinessLogs || []).filter(r => !r.deleted).length === 0 ? `
-                      <p style="font-size: 12px; color: var(--text-dim);">El alumno aún no cargó su registro psicofísico diario.</p>
-                    ` : `
-                      <div style="display: flex; flex-direction: column; gap: 8px; max-height: 190px; overflow-y: auto;">
-                        ${(stAlumno.readinessLogs || []).filter(r => !r.deleted).map(l => `
-                          <div style="background: var(--bg-elevated); border-left: 4px solid ${l.estres >= 4 || l.dolorArticular ? 'var(--accent-rose)' : 'var(--accent-emerald)'}; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px;">
-                            <div style="display: flex; justify-content: space-between; font-weight: 800;">
-                              <span>${h(l.fecha)} (${h(l.hora)})</span>
-                              <span>Energía ${l.energia}/5 · Estrés ${l.estres}/5 · Sueño ${l.sueno || 4}/5</span>
-                            </div>
-                            ${l.zonaDolor ? `<p style="color: var(--accent-rose); font-weight: 700; margin-top: 2px;">Dolor reportado: ${h(l.zonaDolor)}</p>` : ''}
-                            ${l.observacionAlumno ? `<p style="color: var(--text-muted); margin-top: 2px;">Nota del alumno: "${h(l.observacionAlumno)}"</p>` : ''}
-                          </div>
-                        `).join('')}
-                      </div>
-                    `}
-                  </div>
-                </div>
-              </div>
-
-              <!-- Fila Inferior: Tablero Evolutivo de Performance + Bitácora de Fotos -->
-              <div class="pc-grid-2">
-                <div class="card">
-                  <h3 class="card-title">Performance y Evolución del Alumno</h3>
-                  ${renderPerformanceDashboard(stAlumno)}
-                </div>
-
-                <div class="card">
-                  <div class="card-header">
-                    <div>
-                      <h3 class="card-title">Privacidad de Fotos del Alumno</h3>
-                      <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-top: 4px;">
-                        Por ética, seguridad e integridad, las fotos personales que el alumno adjunta en su Check-in o en Salud histórico permanecen <strong>100% locales en su propio teléfono</strong>. Nunca se envían ni se visualizan en el panel del profesor ni en servidores externos.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          `}
+          ${renderDocenteAlumnoWorkspace(alumnoActivo, stAlumno, false)}
         </main>
       </div>
     `;
   }
+  const renderTrainerPCInterface = () => renderDocentePCLayout(Store.user);
 
   // ==========================================
   // 8. CONTENEDORES DE LAYOUT (TELÉFONO vs PC ALUMNO)
@@ -2853,9 +3073,16 @@
               <span class="hdr-title">${{ hoy: `Hola, ${h(nombreCorto(user))}`, rutinas: 'Rutinas', historico: 'Histórico', evolucion: 'Histórico', salud: 'Salud', ajustes: 'Mi cuenta' }[activeTab] || 'Fitness MiniApp'}</span>
             </span>
           </button>
-          <button type="button" class="icon-btn" data-action="open-sugerencias-modal" title="Enviar sugerencia" aria-label="Enviar sugerencia">
-            ${renderIcon('bulb')}
-          </button>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            ${user && user.esDocente ? `
+              <button type="button" class="docente-pill-switch" data-action="switch-vista-activa" data-vista="docente" title="Cambiar a vista Docente">
+                Docente
+              </button>
+            ` : ''}
+            <button type="button" class="icon-btn" data-action="open-sugerencias-modal" title="Enviar sugerencia" aria-label="Enviar sugerencia">
+              ${renderIcon('bulb')}
+            </button>
+          </div>
         </header>
 
         <main class="view-container" style="flex: 1;">
@@ -2907,6 +3134,11 @@
             </div>
 
             <nav class="pc-nav-list">
+              ${user && user.esDocente ? `
+                <button type="button" class="pc-nav-btn docente-pc-switch-btn" data-action="switch-vista-activa" data-vista="docente">
+                  ${renderIcon('user')}<span>Cambiar a Docente</span>
+                </button>
+              ` : ''}
               <button type="button" class="pc-nav-btn ${activeTab === 'hoy' ? 'active' : ''}" data-action="switch-tab" data-tab="hoy">
                 ${renderIcon('bolt')}<span>Entrenar</span>
               </button>
@@ -2990,8 +3222,8 @@
     const isSameModalOpen = Boolean(overlay.firstElementChild && lastRenderedModalType === activeModal.type);
     lastRenderedModalType = activeModal.type;
 
-    const state = draftRutina.targetUsername
-      ? Store.getUserState(draftRutina.targetUsername)
+    const state = (activeModal.targetUser || activeModal.targetUsername || draftRutina.targetUsername)
+      ? Store.getUserState(activeModal.targetUser || activeModal.targetUsername || draftRutina.targetUsername)
       : Store.getState();
 
     // MODAL 1: Crear Cuenta Nueva Limpia (Alumno o Profesor)
@@ -3009,7 +3241,8 @@
               <label class="form-label">Voy a usar la app como</label>
               <select id="reg-role" class="form-input">
                 <option value="alumno" selected>Alumno</option>
-                <option value="profesor">Profesor</option>
+                <option value="ambos">Alumno y Docente (ambas vistas)</option>
+                <option value="profesor">Solo Docente</option>
               </select>
             </div>
             <div class="form-group">
@@ -3142,6 +3375,8 @@
         });
 
       const esModoMovilidad = activeModal.mode === 'workout-movilidad' || activeModal.bloque === 'movilidad';
+      const esModoPesoDocente = activeModal.mode === 'docente-day' && activeModal.bloque !== 'activacion';
+      const mostrarPesoPicker = esModoMovilidad || esModoPesoDocente;
       const esModoAmrap = activeModal.mode === 'append-to-amrap';
       const bloqueLabelMap = { activacion: 'Activación', movilidad: 'Movilidad', A: 'Fuerza A', B: 'Fuerza B', cierre: 'Cierre' };
       const destino = esModoAmrap ? 'tu AMRAP' : (activeModal.bloque && bloqueLabelMap[activeModal.bloque]) || '';
@@ -3156,7 +3391,7 @@
           <div class="modal-header-sticky">
             <div>
               <h2 class="modal-title">Agregar ejercicio</h2>
-              ${destino ? `<span class="net-status" style="margin: 0;">Para ${h(destino)}</span>` : ''}
+              ${destino ? `<span class="net-status" style="margin: 0;">Para ${h(destino)}${activeModal.targetUser ? ` · @${h(activeModal.targetUser)}` : ''}</span>` : ''}
             </div>
             <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
           </div>
@@ -3175,10 +3410,10 @@
             <p class="picker-free-hint">Podés buscar y sumar cualquier ejercicio del catálogo aunque figure en otro grupo.</p>
           ` : ''}
 
-          <div class="picker-params" style="grid-template-columns: ${esModoMovilidad ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)'};">
-            <label><span>Series</span><input type="number" id="picker-series" class="form-input" value="${esModoMovilidad ? '2' : '3'}" min="1" max="12" inputmode="numeric"></label>
-            <label><span>Repeticiones</span><input type="text" id="picker-reps" class="form-input" value="${esModoMovilidad ? '15' : (esModoAmrap ? '12 reps' : '8-10')}"></label>
-            ${esModoMovilidad ? `<label><span>Peso (kg)</span><input type="text" id="picker-peso" class="form-input" value="0" inputmode="decimal" autocomplete="off" data-select-on-focus="1"></label>` : ''}
+          <div class="picker-params" style="grid-template-columns: ${mostrarPesoPicker ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)'};">
+            <label><span>Series</span><input type="number" id="picker-series" class="form-input" value="${esModoMovilidad || activeModal.bloque === 'activacion' ? '2' : '3'}" min="1" max="12" inputmode="numeric"></label>
+            <label><span>Repeticiones</span><input type="text" id="picker-reps" class="form-input" value="${esModoMovilidad || activeModal.bloque === 'activacion' ? '12' : (esModoAmrap ? '12 reps' : '8-10')}"></label>
+            ${mostrarPesoPicker ? `<label><span>Peso (kg)</span><input type="text" id="picker-peso" class="form-input" value="0" inputmode="decimal" autocomplete="off" data-select-on-focus="1"></label>` : ''}
           </div>
 
           <div class="picker-list">
@@ -3583,6 +3818,87 @@
           </div>
 
           <button type="button" class="btn-primary" data-action="close-modal">Cerrar</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (activeModal.type === 'link-alumno-modal') {
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width: 440px;">
+          <div class="modal-header-sticky">
+            <div>
+              <h2 class="modal-title" style="font-size: 18px;">Vincular alumno</h2>
+              <span class="net-status" style="margin: 2px 0 0;">Ingresá el código único de tu alumno</span>
+            </div>
+            <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
+          </div>
+          <form data-action="docente-submit-link" style="display: flex; flex-direction: column; gap: 10px;">
+            <div class="form-group">
+              <label class="form-label" for="link-alumno-code">Código de alumno</label>
+              <input type="text" id="link-alumno-code" class="form-input" placeholder="Ej: GYM-1024" required style="font-family: var(--font-mono); font-weight: 800; text-transform: uppercase;">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="link-alumno-name">Nombre (opcional)</label>
+              <input type="text" id="link-alumno-name" class="form-input" placeholder="Se completa automático si ya sincronizó">
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" data-action="close-modal">Cancelar</button>
+              <button type="submit" class="btn-primary">Vincular y traer datos</button>
+            </div>
+          </form>
+        </div>
+      `;
+      return;
+    }
+
+    if (activeModal.type === 'docente-edit-ej-dia') {
+      const bloqueOpts = [
+        ['activacion', 'Activación'],
+        ['movilidad', 'Movilidad'],
+        ['A', 'Fuerza A'],
+        ['B', 'Fuerza B'],
+        ['cierre', 'Cierre']
+      ];
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width: 460px;">
+          <div class="modal-header-sticky">
+            <div style="min-width: 0;">
+              <h2 class="modal-title" style="font-size: 17px;">${h(activeModal.nombre || 'Editar ejercicio')}</h2>
+              <span class="net-status" style="margin: 2px 0 0;">Para @${h(activeModal.targetUser || '')} · hoy</span>
+            </div>
+            <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
+          </div>
+          <form data-action="docente-submit-edit-ej-dia" style="display: flex; flex-direction: column; gap: 10px;">
+            <div class="form-group">
+              <label class="form-label" for="doc-edit-bloque">Módulo</label>
+              <select id="doc-edit-bloque" class="form-input">
+                ${bloqueOpts.map(([val, lbl]) => `<option value="${val}" ${activeModal.bloque === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+              </select>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+              <div class="form-group">
+                <label class="form-label" for="doc-edit-series">Series</label>
+                <input type="text" id="doc-edit-series" class="form-input" value="${h(String(activeModal.series || 3))}" inputmode="numeric" required data-select-on-focus="1">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="doc-edit-reps">Repes</label>
+                <input type="text" id="doc-edit-reps" class="form-input" value="${h(String(activeModal.reps || '8-10'))}" required data-select-on-focus="1">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="doc-edit-peso">Peso (kg)</label>
+                <input type="text" id="doc-edit-peso" class="form-input" value="${h(String(activeModal.peso || 0))}" inputmode="decimal" data-select-on-focus="1">
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="doc-edit-notas">Indicación / Nota técnica</label>
+              <input type="text" id="doc-edit-notas" class="form-input" value="${h(activeModal.notas || '')}" placeholder="Ej: Pausa abajo 2s o cuidar hombro">
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" data-action="close-modal">Cancelar</button>
+              <button type="submit" class="btn-primary">Guardar y enviar</button>
+            </div>
+          </form>
         </div>
       `;
       return;
@@ -4165,7 +4481,7 @@
     const prevWindowY = preserveScroll ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
     const savedScrolls = [];
     if (preserveScroll) {
-      ['.onepage-scroll-list', '.rutina-compact-list', '.pc-main', '.salud-scroll', '.historico-scroll'].forEach(sel => {
+      ['.onepage-scroll-list', '.rutina-compact-list', '.pc-main', '.salud-scroll', '.historico-scroll', '.docente-scroll-body'].forEach(sel => {
         root.querySelectorAll(sel).forEach((el, idx) => {
           savedScrolls.push({ sel, idx, top: el.scrollTop });
         });
@@ -4173,12 +4489,16 @@
     }
 
     let bodyHtml = '';
-    if (layoutMode === 'phone-alumno') {
+    if (layoutMode === 'phone-docente') {
+      bodyHtml = renderDocentePhoneLayout(user);
+    } else if (layoutMode === 'pc-docente') {
+      bodyHtml = renderDocentePCLayout(user);
+    } else if (layoutMode === 'phone-alumno') {
       bodyHtml = renderTraineePhoneLayout(state, user);
     } else if (layoutMode === 'pc-alumno') {
       bodyHtml = renderTraineePCLayout(state, user);
     } else {
-      bodyHtml = renderTrainerPCInterface();
+      bodyHtml = renderDocentePCLayout(user);
     }
 
     root.innerHTML = `
@@ -4383,7 +4703,10 @@
       const res = Store.login(username, '1234', true);
       if (res.ok) {
         syncSaludDraftsWithState(Store.getState(), true);
-        layoutMode = mode || (res.user.role === 'profesor' ? 'pc-profesor' : 'phone-alumno');
+        if (mode === 'pc-profesor') {
+          Store.setVistaActiva('docente');
+        }
+        layoutMode = getAutoLayoutMode();
         showToast(`Sesión iniciada como ${res.user.displayName}`);
         render();
       }
@@ -4395,9 +4718,7 @@
       const res = typeof Store.loginAsync === 'function' ? await Store.loginAsync(u, p) : Store.login(u, p);
       if (res.ok) {
         syncSaludDraftsWithState(Store.getState(), true);
-        layoutMode = res.user.role === 'profesor'
-          ? 'pc-profesor'
-          : (window.innerWidth >= 960 ? 'pc-alumno' : 'phone-alumno');
+        layoutMode = getAutoLayoutMode();
         showToast(`¡Bienvenido, ${res.user.displayName}!`);
         render();
       } else {
@@ -4435,6 +4756,7 @@
       } else {
         activeModal = null;
         previousModal = null;
+        draftRutina.targetUsername = null;
       }
       renderModals();
     },
@@ -4454,9 +4776,7 @@
       if (res.ok) {
         activeModal = null;
         syncSaludDraftsWithState(Store.getState(), true);
-        layoutMode = role === 'profesor'
-          ? 'pc-profesor'
-          : (window.innerWidth >= 960 ? 'pc-alumno' : 'phone-alumno');
+        layoutMode = getAutoLayoutMode();
         showToast(`¡Cuenta limpia creada! Código: ${res.user.codigoAlumno}`);
         render();
       } else {
@@ -4572,6 +4892,7 @@
       }
 
       activeModal = null;
+      draftRutina.targetUsername = null;
       render();
     },
 
@@ -4683,6 +5004,26 @@
         );
         activeModal = null;
         showToast(`✓ "${ejObj.nombre}" sumado a la rutina AMRAP del día.`);
+        render();
+        return;
+      }
+
+      // Caso 2C: Agregar ejercicio al día del alumno desde Vista Docente
+      if (activeModal && activeModal.mode === 'docente-day' && activeModal.targetUser) {
+        const tUser = activeModal.targetUser;
+        const destinoBloque = activeModal.bloque || 'A';
+        Store.commitForUser(tUser, s =>
+          Engine.docenteGuardarEjercicioDelDia(s, {
+            ejercicioId: ejObj.id,
+            bloque: destinoBloque,
+            seriesObjetivo: seriesObj || ejObj.seriesSugeridas || (destinoBloque === 'activacion' || destinoBloque === 'movilidad' ? 2 : 3),
+            repsObjetivo: repsObj || ejObj.repsSugeridas || '8-12',
+            pesoObjetivo: pesoObj || 0,
+            notas: ejObj.notas || ''
+          })
+        );
+        activeModal = null;
+        showToast(`✓ "${ejObj.nombre}" agregado al día del alumno.`);
         render();
         return;
       }
@@ -4871,6 +5212,36 @@
         }));
         activeModal = null;
         showToast(`✓ "${nombre}" creado y agregado al AMRAP.`);
+        render();
+        return;
+      }
+
+      if (newEjId && ctx && ctx.mode === 'docente-day' && ctx.targetUser) {
+        const tUser = ctx.targetUser;
+        const resolvedB = targetBloqueAttr || (ctx && ctx.bloque) || 'A';
+        Store.commitForUser(tUser, s => {
+          let next = Engine.crearEjercicio(s, {
+            nombre,
+            grupoMuscular,
+            equipo,
+            musculoActivo,
+            patronMovimiento,
+            seriesSugeridas,
+            repsSugeridas,
+            notas
+          });
+          const createdId = next.lastCreatedEjercicioId || newEjId;
+          return Engine.docenteGuardarEjercicioDelDia(next, {
+            ejercicioId: createdId,
+            bloque: resolvedB,
+            seriesObjetivo: seriesSugeridas,
+            repsObjetivo: repsSugeridas,
+            pesoObjetivo: 0,
+            notas
+          });
+        });
+        activeModal = null;
+        showToast(`✓ "${nombre}" creado y agregado al día del alumno.`);
         render();
         return;
       }
@@ -5895,7 +6266,8 @@
     'open-detalle-clase': el => {
       const entrenamientoId = el.getAttribute('data-entrenamiento-id');
       if (!entrenamientoId) return;
-      activeModal = { type: 'detalle-clase', entrenamientoId };
+      const tUser = isDocenteView() ? selectedAlumnoUsername : null;
+      activeModal = { type: 'detalle-clase', entrenamientoId, targetUsername: tUser };
       renderModals();
     },
 
@@ -5903,7 +6275,8 @@
       const ejercicioId = el.getAttribute('data-ejercicio-id');
       const fecha = el.getAttribute('data-fecha');
       if (!ejercicioId || !fecha) return;
-      activeModal = { type: 'detalle-ej-sesion', ejercicioId, fecha };
+      const tUser = isDocenteView() ? selectedAlumnoUsername : null;
+      activeModal = { type: 'detalle-ej-sesion', ejercicioId, fecha, targetUsername: tUser };
       renderModals();
     },
 
@@ -6223,15 +6596,211 @@
       render();
     },
 
-    // --- ACCIONES EXCLUSIVAS DEL PROFESOR ---
-    'trainer-link-alumno': () => {
+    // --- MODO DUAL Y ACCIONES DEL DOCENTE ---
+    'switch-vista-activa': el => {
+      const vista = el.getAttribute('data-vista') || 'alumno';
+      if (typeof Store.setVistaActiva === 'function') {
+        Store.setVistaActiva(vista);
+      }
+      layoutMode = getAutoLayoutMode();
+      docenteSyncStatus = '';
+      render();
+      if (vista === 'docente') {
+        const lista = getDocenteListaAlumnos(Store.user);
+        const target = lista.find(a => a.username === selectedAlumnoUsername) || lista[0];
+        if (target && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
+          Store.descargarAlumnoPorCodigoNube(target.codigoAlumno, target.username).then(r => {
+            if (r && r.foundInCloud) {
+              docenteSyncStatus = 'Actualizado desde la nube';
+              if (isDocenteView()) render();
+            }
+          }).catch(() => {});
+        }
+      } else if (typeof Store.descargarCambiosDocenteNube === 'function') {
+        Store.descargarCambiosDocenteNube().then(res => {
+          if (res && res.applied) {
+            showToast(`✓ ${res.coachName} actualizó tus ejercicios`);
+            render();
+          }
+        }).catch(() => {});
+      }
+    },
+
+    'toggle-modo-docente': () => {
+      const cur = Boolean(Store.user && Store.user.esDocente);
+      if (typeof Store.setModoDocente === 'function') {
+        const next = Store.setModoDocente(!cur);
+        layoutMode = getAutoLayoutMode();
+        showToast(next ? '✓ Modo Docente activado. Podés cambiar desde el header.' : 'Modo Docente desactivado.');
+        render();
+      }
+    },
+
+    'toggle-share-docente': () => {
+      const cur = !(Store.user && Store.user.compartirConDocente === false);
+      if (typeof Store.setCompartirConDocente === 'function') {
+        const next = Store.setCompartirConDocente(!cur);
+        showToast(next ? '✓ Compartiendo progreso por tu código (sin fotos).' : 'Compartir con docente pausado.');
+        render();
+      }
+    },
+
+    'sync-alumno-now': async () => {
+      showToast('Sincronizando con la nube...');
+      const up = typeof Store.sincronizarAlumnoNube === 'function' ? await Store.sincronizarAlumnoNube() : null;
+      const down = typeof Store.descargarCambiosDocenteNube === 'function' ? await Store.descargarCambiosDocenteNube() : null;
+      if (down && down.applied) {
+        showToast(`✓ Cambios de ${down.coachName} aplicados y datos subidos.`);
+      } else if (up && up.ok) {
+        showToast('✓ Histórico y sesión actualizados para tu docente.');
+      } else {
+        showToast('Sin conexión ahora: se sincronizará al reconectar.');
+      }
+      render();
+    },
+
+    'open-link-alumno-modal': () => {
+      activeModal = { type: 'link-alumno-modal' };
+      renderModals();
+    },
+
+    'docente-submit-link': async () => {
+      const codeEl = document.getElementById('link-alumno-code');
+      const nameEl = document.getElementById('link-alumno-name');
+      const code = codeEl ? codeEl.value.trim() : '';
+      const name = nameEl ? nameEl.value.trim() : '';
+      const res = Store.vincularAlumnoPorCodigo(code, name);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      selectedAlumnoUsername = res.alumno.username;
+      activeModal = null;
+      docenteSyncStatus = 'Buscando datos en la nube...';
+      render();
+      if (typeof Store.descargarAlumnoPorCodigoNube === 'function') {
+        const cloudRes = await Store.descargarAlumnoPorCodigoNube(res.alumno.codigoAlumno, res.alumno.username);
+        docenteSyncStatus = cloudRes && cloudRes.foundInCloud
+          ? 'Datos descargados de la nube'
+          : 'Vinculado (se sincronizará cuando el alumno abra su app)';
+        showToast(cloudRes && cloudRes.foundInCloud
+          ? `✓ ${cloudRes.displayName || res.alumno.displayName} sincronizado.`
+          : res.mensaje);
+        render();
+      } else {
+        showToast(res.mensaje);
+      }
+    },
+
+    'docente-set-tab': el => {
+      const t = el.getAttribute('data-tab');
+      if (!['hoy', 'historico', 'rutinas', 'salud'].includes(t)) return;
+      docenteSubTab = t;
+      render();
+    },
+
+    'docente-refresh-alumno': async el => {
+      const uname = el.getAttribute('data-username');
+      const code = el.getAttribute('data-code');
+      if (!uname || !code || typeof Store.descargarAlumnoPorCodigoNube !== 'function') return;
+      docenteSyncStatus = 'Sincronizando...';
+      render();
+      const res = await Store.descargarAlumnoPorCodigoNube(code, uname);
+      docenteSyncStatus = res && res.foundInCloud ? 'Actualizado recién' : 'Sin novedades en la nube';
+      showToast(res && res.foundInCloud ? '✓ Datos del alumno actualizados.' : 'Aún no hay datos en la nube para este código.');
+      render();
+    },
+
+    'docente-unlink-alumno': el => {
+      const uname = el.getAttribute('data-username');
+      if (!uname || typeof Store.desvincularAlumno !== 'function') return;
+      Store.desvincularAlumno(uname);
+      if (selectedAlumnoUsername === uname) {
+        const rest = getDocenteListaAlumnos(Store.user);
+        selectedAlumnoUsername = rest[0] ? rest[0].username : null;
+      }
+      showToast('Alumno quitado de tu lista.');
+      render();
+    },
+
+    'open-docente-edit-ej-dia': el => {
+      activeModal = {
+        type: 'docente-edit-ej-dia',
+        targetUser: el.getAttribute('data-target-username'),
+        ejercicioId: el.getAttribute('data-ejercicio-id'),
+        movId: el.getAttribute('data-mov-id') || '',
+        bloque: el.getAttribute('data-bloque') || 'A',
+        nombre: el.getAttribute('data-nombre') || 'Ejercicio',
+        series: el.getAttribute('data-series') || '3',
+        reps: el.getAttribute('data-reps') || '8-10',
+        peso: el.getAttribute('data-peso') || '0',
+        notas: el.getAttribute('data-notas') || ''
+      };
+      renderModals();
+    },
+
+    'docente-submit-edit-ej-dia': () => {
+      if (!activeModal || activeModal.type !== 'docente-edit-ej-dia' || !activeModal.targetUser) return;
+      const bloque = document.getElementById('doc-edit-bloque')?.value || activeModal.bloque || 'A';
+      const seriesObjetivo = Number(document.getElementById('doc-edit-series')?.value) || 3;
+      const repsObjetivo = (document.getElementById('doc-edit-reps')?.value || '').trim() || '8-10';
+      const pesoObjetivo = Engine.parseDecimal(document.getElementById('doc-edit-peso')?.value, 0);
+      const notas = (document.getElementById('doc-edit-notas')?.value || '').trim();
+      const targetUser = activeModal.targetUser;
+      const ejercicioId = activeModal.ejercicioId;
+      const movId = activeModal.movId || '';
+
+      Store.commitForUser(targetUser, s =>
+        Engine.docenteGuardarEjercicioDelDia(s, {
+          ejercicioId,
+          movId,
+          bloque,
+          seriesObjetivo,
+          repsObjetivo,
+          pesoObjetivo,
+          notas
+        })
+      );
+      activeModal = null;
+      docenteSyncStatus = 'Cambios enviados al alumno';
+      showToast('✓ Ejercicio del día actualizado para el alumno.');
+      render();
+    },
+
+    'docente-remove-ej-dia': el => {
+      const targetUser = el.getAttribute('data-target-username');
+      const ejercicioId = el.getAttribute('data-ejercicio-id');
+      const movId = el.getAttribute('data-mov-id') || '';
+      const bloque = el.getAttribute('data-bloque') || '';
+      if (!targetUser || !ejercicioId) return;
+      Store.commitForUser(targetUser, s =>
+        Engine.docenteQuitarEjercicioDelDia(s, { ejercicioId, movId, bloque })
+      );
+      docenteSyncStatus = 'Cambios enviados al alumno';
+      showToast('Ejercicio quitado del día del alumno.');
+      render();
+    },
+
+    'trainer-link-alumno': async () => {
       const code = document.getElementById('trainer-code-input').value.trim();
       const name = document.getElementById('trainer-name-input').value.trim();
       const res = Store.vincularAlumnoPorCodigo(code, name);
       if (res.ok) {
         selectedAlumnoUsername = res.alumno.username;
-        showToast(res.mensaje);
+        docenteSyncStatus = 'Buscando datos en la nube...';
         render();
+        if (typeof Store.descargarAlumnoPorCodigoNube === 'function') {
+          const cloudRes = await Store.descargarAlumnoPorCodigoNube(res.alumno.codigoAlumno, res.alumno.username);
+          docenteSyncStatus = cloudRes && cloudRes.foundInCloud
+            ? 'Datos descargados de la nube'
+            : 'Vinculado (se sincronizará cuando el alumno abra su app)';
+          showToast(cloudRes && cloudRes.foundInCloud
+            ? `✓ ${cloudRes.displayName || res.alumno.displayName} sincronizado.`
+            : res.mensaje);
+          render();
+        } else {
+          showToast(res.mensaje);
+        }
       } else {
         showToast(res.error);
       }
@@ -6239,7 +6808,18 @@
 
     'trainer-select-alumno': el => {
       selectedAlumnoUsername = el.getAttribute('data-username');
+      docenteSyncStatus = '';
       render();
+      const lista = getDocenteListaAlumnos(Store.user);
+      const al = lista.find(x => x.username === selectedAlumnoUsername);
+      if (al && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
+        Store.descargarAlumnoPorCodigoNube(al.codigoAlumno, al.username).then(r => {
+          if (r && r.foundInCloud && selectedAlumnoUsername === al.username) {
+            docenteSyncStatus = 'Actualizado desde la nube';
+            if (isDocenteView()) render();
+          }
+        }).catch(() => {});
+      }
     },
 
     'trainer-add-observacion': el => {
@@ -6762,6 +7342,17 @@
         layoutMode = newMode;
         render();
       }
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Store.user && !isDocenteView() && typeof Store.descargarCambiosDocenteNube === 'function') {
+      Store.descargarCambiosDocenteNube().then(res => {
+        if (res && res.applied) {
+          showToast(`✓ ${res.coachName || 'Tu profesor'} actualizó tus ejercicios`);
+          render();
+        }
+      }).catch(() => {});
     }
   });
 

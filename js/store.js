@@ -53,6 +53,15 @@
     return 'vaultk_' + generateRandomHex(16);
   }
 
+  function normalizeAlumnoCode(rawCode) {
+    return String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  function getCoachChannelKey(rawCode) {
+    const clean = normalizeAlumnoCode(rawCode);
+    return clean ? ('gym_coach_v1_' + clean) : '';
+  }
+
   function sanitizeObject(obj) {
     if (obj === null || typeof obj !== 'object') return obj;
     if (Array.isArray(obj)) return obj.map(sanitizeObject);
@@ -65,7 +74,7 @@
   }
 
   const Store = {
-    user: null, // { username, displayName, email, role: 'alumno'|'profesor', codigoAlumno, alumnosVinculados: [], isAdmin, hasWebAuthn }
+    user: null, // { username, displayName, email, role: 'alumno'|'profesor', esDocente: boolean, vistaActiva: 'alumno'|'docente', compartirConDocente: boolean, codigoAlumno, alumnosVinculados: [], isAdmin, hasWebAuthn }
     state: null,
     listeners: new Set(),
     isSyncing: false
@@ -308,6 +317,18 @@
       found.isAdmin = normalizedAdmin;
       indexUpdated = true;
     }
+    const esDocente = Boolean(found.esDocente || found.role === 'profesor' || found.role === 'ambos');
+    const rawVista = found.vistaActiva || (found.role === 'profesor' ? 'docente' : 'alumno');
+    const vistaActiva = esDocente && rawVista === 'docente' ? 'docente' : 'alumno';
+    const compartirConDocente = found.compartirConDocente !== false;
+
+    if (Boolean(found.esDocente) !== esDocente || found.vistaActiva !== vistaActiva || found.compartirConDocente !== compartirConDocente) {
+      found.esDocente = esDocente;
+      found.vistaActiva = vistaActiva;
+      found.compartirConDocente = compartirConDocente;
+      indexUpdated = true;
+    }
+
     if (indexUpdated) {
       saveUsersIndex(index);
     }
@@ -317,6 +338,9 @@
       displayName: found.displayName || found.username,
       email: found.email || '',
       role: found.role || 'alumno',
+      esDocente,
+      vistaActiva,
+      compartirConDocente,
       codigoAlumno: found.codigoAlumno,
       vaultSyncKey: found.vaultSyncKey,
       alumnosVinculados: Array.isArray(found.alumnosVinculados) ? found.alumnosVinculados : [],
@@ -337,10 +361,18 @@
     Store.loadState();
     Store.notify();
 
-    // Sincronizar sugerencias (admin lee; usuario común solo sube) y bóveda privada en segundo plano
+    // Sincronizar sugerencias, bóveda privada, snapshot para docente y cambios del docente
     Store.sincronizarSugerenciasNube().catch(() => {});
     if (typeof Store.sincronizarVaultUsuarioNube === 'function') {
       Store.sincronizarVaultUsuarioNube().catch(() => {});
+    }
+    if (typeof Store.sincronizarAlumnoNube === 'function') {
+      Store.sincronizarAlumnoNube().catch(() => {});
+    }
+    if (typeof Store.descargarCambiosDocenteNube === 'function') {
+      Store.descargarCambiosDocenteNube().then(res => {
+        if (res && res.applied) Store.notify();
+      }).catch(() => {});
     }
 
     return { ok: true, user: Store.user };
@@ -433,12 +465,17 @@
     }
 
     const cleanRole = role === 'profesor' ? 'profesor' : 'alumno';
+    const esDocente = role === 'profesor' || role === 'ambos';
+    const vistaActiva = role === 'profesor' ? 'docente' : 'alumno';
     const newUser = {
       username: cleanUser,
       displayName: displayName || cleanUser,
       email: email || '',
       passwordHash: Store.hashPin(cleanUser, rawPass),
       role: cleanRole,
+      esDocente,
+      vistaActiva,
+      compartirConDocente: true,
       codigoAlumno,
       vaultSyncKey: generateVaultSyncKey(),
       alumnosVinculados: [],
@@ -619,6 +656,90 @@
     };
   };
 
+  Store.setModoDocente = function (activo) {
+    if (!Store.user) return false;
+    const enabled = Boolean(activo);
+    const index = getUsersIndex();
+    const u = index.find(x => x.username.toLowerCase() === Store.user.username.toLowerCase());
+    const nextVista = !enabled && Store.user.vistaActiva === 'docente' ? 'alumno' : Store.user.vistaActiva;
+    if (u) {
+      u.esDocente = enabled;
+      u.vistaActiva = nextVista;
+      saveUsersIndex(index);
+    }
+    Store.user = { ...Store.user, esDocente: enabled, vistaActiva: nextVista };
+    Store.notify();
+    return enabled;
+  };
+
+  Store.setVistaActiva = function (vista) {
+    if (!Store.user) return 'alumno';
+    const nextVista = vista === 'docente' && Store.user.esDocente ? 'docente' : 'alumno';
+    const index = getUsersIndex();
+    const u = index.find(x => x.username.toLowerCase() === Store.user.username.toLowerCase());
+    if (u) {
+      u.vistaActiva = nextVista;
+      saveUsersIndex(index);
+    }
+    Store.user = { ...Store.user, vistaActiva: nextVista };
+    Store.notify();
+    return nextVista;
+  };
+
+  Store.setCompartirConDocente = function (activo) {
+    if (!Store.user) return false;
+    const enabled = Boolean(activo);
+    const index = getUsersIndex();
+    const u = index.find(x => x.username.toLowerCase() === Store.user.username.toLowerCase());
+    if (u) {
+      u.compartirConDocente = enabled;
+      saveUsersIndex(index);
+    }
+    Store.user = { ...Store.user, compartirConDocente: enabled };
+    if (enabled && typeof Store.sincronizarAlumnoNube === 'function') {
+      Store.sincronizarAlumnoNube().catch(() => {});
+    } else if (!enabled && typeof fetch === 'function' && Store.user.codigoAlumno) {
+      const cleanCode = normalizeAlumnoCode(Store.user.codigoAlumno);
+      const channelKey = getCoachChannelKey(Store.user.codigoAlumno);
+      if (cleanCode && channelKey) {
+        fetch(`${SUPABASE_URL}/rest/v1/fin_records`, {
+          method: 'POST',
+          headers: {
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+            'Content-Type': 'application/json',
+            'x-sync-key': channelKey,
+            'Prefer': 'resolution=merge-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            sync_key: channelKey,
+            coleccion: 'alumno_sync',
+            id: 'state_' + cleanCode.toLowerCase(),
+            data: {},
+            updated_at: Date.now(),
+            deleted: true
+          })
+        }).catch(() => {});
+      }
+    }
+    Store.notify();
+    return enabled;
+  };
+
+  Store.desvincularAlumno = function (targetUsername) {
+    if (!Store.user || !targetUsername) return false;
+    const targetLower = String(targetUsername).toLowerCase();
+    const index = getUsersIndex();
+    const profeRecord = index.find(u => u.username.toLowerCase() === Store.user.username.toLowerCase());
+    if (profeRecord && Array.isArray(profeRecord.alumnosVinculados)) {
+      profeRecord.alumnosVinculados = profeRecord.alumnosVinculados.filter(x => String(x).toLowerCase() !== targetLower);
+      saveUsersIndex(index);
+      Store.user.alumnosVinculados = [...profeRecord.alumnosVinculados];
+    }
+    Store.notify();
+    return true;
+  };
+
   /**
    * Devuelve todos los alumnos disponibles y vinculados para el panel del profesor.
    */
@@ -673,7 +794,7 @@
    * Permite al Profesor mutar el estado de un alumno vinculado (crear/editar su rutina,
    * agregar observaciones clínicas o adjuntar fotos) respetando la regla Store.commit.
    */
-  Store.commitForUser = function (targetUsername, mutatorFn) {
+  Store.commitForUser = function (targetUsername, mutatorFn, opts = {}) {
     const currentState = Store.getUserState(targetUsername);
     const nextState = mutatorFn(currentState);
     if (!nextState) return currentState;
@@ -689,12 +810,17 @@
     }
 
     // Si el usuario modificado es también el usuario activo en sesión, actualizar memoria
-    if (Store.user && Store.user.username.toLowerCase() === String(targetUsername).toLowerCase()) {
+    const isSelf = Boolean(Store.user && Store.user.username.toLowerCase() === String(targetUsername).toLowerCase());
+    if (isSelf) {
       Store.state = nextState;
     }
 
     Store.notify();
-    Store.enqueueSync();
+    if (isSelf) {
+      Store.enqueueSync();
+    } else if (!opts.skipCoachPush && typeof Store.publicarCambiosDocenteNube === 'function') {
+      Store.publicarCambiosDocenteNube(targetUsername).catch(() => {});
+    }
     return nextState;
   };
 
@@ -857,6 +983,9 @@
         if (typeof Store.sincronizarVaultUsuarioNube === 'function') {
           Store.sincronizarVaultUsuarioNube().catch(() => {});
         }
+        if (typeof Store.sincronizarAlumnoNube === 'function') {
+          Store.sincronizarAlumnoNube().catch(() => {});
+        }
         Store.isSyncing = false;
         Store.notify();
       }, 450);
@@ -909,38 +1038,258 @@
     } catch (_) {}
   };
 
-  Store.descargarAlumnoPorCodigoNube = async function (rawCode, targetUsername, syncKey = '') {
-    if (typeof fetch !== 'function' || !rawCode || !targetUsername) return null;
+  /**
+   * Sube un snapshot seguro del alumno al canal compartido por su código (sin fotos locales)
+   * para que su docente vinculado pueda ver el histórico y editar ejercicios del día.
+   */
+  Store.sincronizarAlumnoNube = async function () {
+    if (typeof fetch !== 'function' || !Store.user || !Store.user.codigoAlumno) return { ok: false, skipped: true };
+    if (Store.user.compartirConDocente === false) return { ok: false, disabled: true };
     try {
-      const index = getUsersIndex();
-      const targetUserObj = index.find(u => u.username.toLowerCase() === String(targetUsername).toLowerCase());
-      const effectiveKey = syncKey || (targetUserObj && targetUserObj.vaultSyncKey) || '';
-      if (!effectiveKey) return null;
+      const st = Store.getState();
+      if (!st) return { ok: false };
+      const code = String(Store.user.codigoAlumno).trim().toUpperCase();
+      const cleanCode = normalizeAlumnoCode(code);
+      const channelKey = getCoachChannelKey(code);
+      if (!cleanCode || !channelKey) return { ok: false };
 
-      const code = String(rawCode).trim().toUpperCase();
-      const vaultId = 'vault_' + code.replace(/[^A-Z0-9]/gi, '').toLowerCase();
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/fin_records?coleccion=eq.user_vault&id=eq.${encodeURIComponent(vaultId)}&deleted=eq.false&limit=1`, {
+      const catalogIds = new Set((Engine.CATALOGO_EJERCICIOS || []).map(e => e.id));
+      const ejerciciosCustom = (Array.isArray(st.ejercicios) ? st.ejercicios : []).filter(
+        e => e && e.id && !catalogIds.has(e.id)
+      );
+
+      // IMPORTANTE (ética y privacidad): `fotos` personales son 100% locales y NUNCA se suben a la nube.
+      const snapshot = {
+        codigoAlumno: code,
+        username: Store.user.username,
+        displayName: Store.user.displayName || Store.user.username,
+        updatedAt: Date.now(),
+        lastCoachPatchAt: Number(st.lastCoachPatchAt || 0),
+        entrenamientoActivoId: st.entrenamientoActivoId || null,
+        perfil: st.perfil || {},
+        rutinas: Array.isArray(st.rutinas) ? st.rutinas : [],
+        entrenamientos: Array.isArray(st.entrenamientos) ? st.entrenamientos.slice(0, 80) : [],
+        series: Array.isArray(st.series) ? st.series.slice(-1000) : [],
+        ejerciciosSesionHoy: Array.isArray(st.ejerciciosSesionHoy) ? st.ejerciciosSesionHoy : [],
+        activaciones: st.activaciones && typeof st.activaciones === 'object' ? st.activaciones : {},
+        activacionesExcluidas: st.activacionesExcluidas && typeof st.activacionesExcluidas === 'object' ? st.activacionesExcluidas : {},
+        ejerciciosExcluidosHoy: st.ejerciciosExcluidosHoy && typeof st.ejerciciosExcluidosHoy === 'object' ? st.ejerciciosExcluidosHoy : {},
+        movilidad: Array.isArray(st.movilidad) ? st.movilidad.slice(0, 120) : [],
+        bloquesAmrap: Array.isArray(st.bloquesAmrap) ? st.bloquesAmrap : [],
+        checkinsGym: Array.isArray(st.checkinsGym) ? st.checkinsGym.slice(0, 80) : [],
+        readinessLogs: Array.isArray(st.readinessLogs) ? st.readinessLogs.slice(0, 80) : [],
+        observaciones: Array.isArray(st.observaciones) ? st.observaciones.slice(0, 80) : [],
+        ejerciciosCustom
+      };
+      delete snapshot.fotos;
+
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/fin_records`, {
+        method: 'POST',
         headers: {
           'apikey': SUPABASE_ANON_KEY,
           'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-          'x-sync-key': effectiveKey
-        }
+          'Content-Type': 'application/json',
+          'x-sync-key': channelKey,
+          'Prefer': 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify({
+          sync_key: channelKey,
+          coleccion: 'alumno_sync',
+          id: 'state_' + cleanCode.toLowerCase(),
+          data: snapshot,
+          updated_at: snapshot.updatedAt,
+          deleted: false
+        })
       });
-      if (!res.ok) return null;
-      const rows = await res.json();
-      if (!Array.isArray(rows) || !rows[0] || !rows[0].data) return null;
-      const cloud = sanitizeObject(rows[0].data);
-      Store.commitForUser(targetUsername, s => ({
-        ...s,
-        rutinas: Array.isArray(cloud.rutinas) && cloud.rutinas.length ? cloud.rutinas : s.rutinas,
-        entrenamientos: Array.isArray(cloud.entrenamientos) && cloud.entrenamientos.length ? cloud.entrenamientos : s.entrenamientos,
-        series: Array.isArray(cloud.series) && cloud.series.length ? cloud.series : s.series,
-        registrosSalud: Array.isArray(cloud.registrosSalud) && cloud.registrosSalud.length ? cloud.registrosSalud : s.registrosSalud,
-        readiness: Array.isArray(cloud.readiness) && cloud.readiness.length ? cloud.readiness : s.readiness
-      }));
-      return cloud;
+      return { ok: res.ok };
     } catch (_) {
-      return null;
+      return { ok: false };
+    }
+  };
+
+  /**
+   * Publica los cambios realizados por el docente (`coach_patch`) en la nube para el alumno vinculado.
+   */
+  Store.publicarCambiosDocenteNube = async function (targetUsername, fechaISO = Engine.todayISO()) {
+    if (typeof fetch !== 'function' || !targetUsername) return { ok: false };
+    try {
+      const index = getUsersIndex();
+      const targetUserObj = index.find(u => u.username.toLowerCase() === String(targetUsername).toLowerCase());
+      const stAlumno = Store.getUserState(targetUsername);
+      const rawCode = (targetUserObj && targetUserObj.codigoAlumno) || (stAlumno && stAlumno.codigoAlumno);
+      const cleanCode = normalizeAlumnoCode(rawCode);
+      const channelKey = getCoachChannelKey(rawCode);
+      if (!cleanCode || !channelKey || !stAlumno) return { ok: false };
+
+      const coachName = (Store.user && Store.user.displayName) || 'Profesor';
+      const patch = Engine.construirPatchDocente(stAlumno, coachName, fechaISO);
+      if (!patch) return { ok: false };
+
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/fin_records`, {
+        method: 'POST',
+        headers: {
+          'apikey': SUPABASE_ANON_KEY,
+          'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json',
+          'x-sync-key': channelKey,
+          'Prefer': 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify({
+          sync_key: channelKey,
+          coleccion: 'coach_patch',
+          id: 'patch_' + cleanCode.toLowerCase(),
+          data: patch,
+          updated_at: patch.updatedAt,
+          deleted: false
+        })
+      });
+      return { ok: res.ok, updatedAt: patch.updatedAt };
+    } catch (_) {
+      return { ok: false };
+    }
+  };
+
+  /**
+   * Descarga los datos del alumno desde Supabase usando su Código Único (`GYM-XXXX`)
+   * y fusiona cualquier patch pendiente enviado por el docente.
+   */
+  Store.descargarAlumnoPorCodigoNube = async function (rawCode, targetUsername, syncKey = '') {
+    if (typeof fetch !== 'function' || !rawCode || !targetUsername) return { ok: false, foundInCloud: false };
+    try {
+      const cleanCode = normalizeAlumnoCode(rawCode);
+      const channelKey = getCoachChannelKey(rawCode);
+      if (!cleanCode || !channelKey) return { ok: false, foundInCloud: false };
+
+      const headers = {
+        'apikey': SUPABASE_ANON_KEY,
+        'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+        'x-sync-key': channelKey
+      };
+
+      const [stateRes, patchRes] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/fin_records?coleccion=eq.alumno_sync&id=eq.state_${encodeURIComponent(cleanCode.toLowerCase())}&deleted=eq.false&limit=1`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/fin_records?coleccion=eq.coach_patch&id=eq.patch_${encodeURIComponent(cleanCode.toLowerCase())}&deleted=eq.false&limit=1`, { headers })
+      ]);
+
+      let cloud = null;
+      if (stateRes && stateRes.ok) {
+        const rows = await stateRes.json();
+        if (Array.isArray(rows) && rows[0] && rows[0].data && rows[0].data.codigoAlumno) {
+          cloud = sanitizeObject(rows[0].data);
+        }
+      }
+
+      // Fallback legado con user_vault si se proveyó syncKey explícita y no hubo state en alumno_sync
+      if (!cloud && syncKey) {
+        const legRes = await fetch(`${SUPABASE_URL}/rest/v1/fin_records?coleccion=eq.user_vault&id=eq.vault_${encodeURIComponent(cleanCode.toLowerCase())}&deleted=eq.false&limit=1`, {
+          headers: {
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+            'x-sync-key': syncKey
+          }
+        });
+        if (legRes && legRes.ok) {
+          const legRows = await legRes.json();
+          if (Array.isArray(legRows) && legRows[0] && legRows[0].data) {
+            cloud = sanitizeObject(legRows[0].data);
+          }
+        }
+      }
+
+      if (!cloud) return { ok: true, foundInCloud: false };
+
+      let patchData = null;
+      if (patchRes && patchRes.ok) {
+        const pRows = await patchRes.json();
+        if (Array.isArray(pRows) && pRows[0] && pRows[0].data && pRows[0].data.updatedAt) {
+          patchData = sanitizeObject(pRows[0].data);
+        }
+      }
+
+      // Actualizar nombre visible del alumno en el índice local si era genérico
+      if (cloud.displayName) {
+        const index = getUsersIndex();
+        const uIdx = index.findIndex(u => u.username.toLowerCase() === String(targetUsername).toLowerCase());
+        if (uIdx !== -1 && (!index[uIdx].displayName || /^Alumno \(/i.test(index[uIdx].displayName))) {
+          index[uIdx].displayName = cloud.displayName;
+          saveUsersIndex(index);
+        }
+      }
+
+      Store.commitForUser(
+        targetUsername,
+        s => {
+          const customList = Array.isArray(cloud.ejerciciosCustom) ? cloud.ejerciciosCustom : [];
+          const mergedExercises = [...Engine.CATALOGO_EJERCICIOS.map(e => ({ ...e, deleted: false }))];
+          const idxById = new Map(mergedExercises.map((e, idx) => [e.id, idx]));
+          customList.forEach(ce => {
+            if (ce && ce.id && !idxById.has(ce.id)) {
+              mergedExercises.push(ce);
+            }
+          });
+          let next = normalizeState({
+            ...s,
+            ...cloud,
+            ejercicios: mergedExercises,
+            fotos: Array.isArray(s.fotos) ? s.fotos : []
+          }, cloud.codigoAlumno || s.codigoAlumno);
+          if (patchData && Number(patchData.updatedAt || 0) > Number(next.lastCoachPatchAt || 0)) {
+            next = Engine.aplicarPatchDocente(next, patchData);
+          }
+          return next;
+        },
+        { skipCoachPush: true }
+      );
+
+      return {
+        ok: true,
+        foundInCloud: true,
+        displayName: cloud.displayName || '',
+        updatedAt: cloud.updatedAt || Date.now()
+      };
+    } catch (_) {
+      return { ok: false, foundInCloud: false };
+    }
+  };
+
+  /**
+   * Descarga y aplica cambios pendientes publicados por el docente del alumno activo.
+   */
+  Store.descargarCambiosDocenteNube = async function () {
+    if (typeof fetch !== 'function' || !Store.user || !Store.user.codigoAlumno) return { ok: false, applied: false };
+    try {
+      const cleanCode = normalizeAlumnoCode(Store.user.codigoAlumno);
+      const channelKey = getCoachChannelKey(Store.user.codigoAlumno);
+      if (!cleanCode || !channelKey) return { ok: false, applied: false };
+
+      const res = await fetch(
+        `${SUPABASE_URL}/rest/v1/fin_records?coleccion=eq.coach_patch&id=eq.patch_${encodeURIComponent(cleanCode.toLowerCase())}&deleted=eq.false&limit=1`,
+        {
+          headers: {
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+            'x-sync-key': channelKey
+          }
+        }
+      );
+      if (!res.ok) return { ok: false, applied: false };
+      const rows = await res.json();
+      if (!Array.isArray(rows) || !rows[0] || !rows[0].data) return { ok: true, applied: false };
+      const patch = sanitizeObject(rows[0].data);
+      const st = Store.getState();
+      if (!patch || !patch.updatedAt || Number(patch.updatedAt) <= Number((st && st.lastCoachPatchAt) || 0)) {
+        return { ok: true, applied: false };
+      }
+
+      Store.commit(s => Engine.aplicarPatchDocente(s, patch));
+      return {
+        ok: true,
+        applied: true,
+        coachName: patch.coachName || 'Profesor',
+        fecha: patch.fecha || ''
+      };
+    } catch (_) {
+      return { ok: false, applied: false };
     }
   };
 
