@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.14.0';
+  const APP_VERSION = '3.15.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -1206,9 +1206,12 @@
     const excluidosSesionMap = (state.ejerciciosExcluidosHoy && state.ejerciciosExcluidosHoy[entActivo.id]) || {};
 
     // 1. Módulo Activación
+    const tieneEntradaActEstandar = Boolean(state.entradaEstandar && Array.isArray(state.entradaEstandar.activacion));
     const activacionesHoy = Engine.activacionesDe(state, entActivo.fecha || hoyISO);
     const activacionesExcluidas = state.activacionesExcluidas || {};
-    const baseActivacion = (Engine.EJERCICIOS_ACTIVACION_BASE || []).filter(a => !activacionesExcluidas[a.id]);
+    const baseActivacion = tieneEntradaActEstandar
+      ? []
+      : (Engine.EJERCICIOS_ACTIVACION_BASE || []).filter(a => !activacionesExcluidas[a.id]);
     const extraActSesion = (state.ejerciciosSesionHoy || [])
       .filter(item => !item.deleted && (!item.entrenamientoId || item.entrenamientoId === entActivo.id) && (item.bloque === 'activacion' || item.segmento === 'activacion') && !activacionesExcluidas[item.ejercicioId])
       .map(item => {
@@ -1219,7 +1222,7 @@
           series: item.seriesObjetivo || 2,
           reps: item.repsObjetivo || '12',
           notas: item.notas || '',
-          prescripcion: `${item.seriesObjetivo || 2} series × ${item.repsObjetivo || '12'}`,
+          prescripcion: String(item.repsObjetivo || '').includes('×') ? String(item.repsObjetivo) : `${item.seriesObjetivo || 2} series × ${item.repsObjetivo || '12'}`,
           foco: (ejObj && ejObj.grupoMuscular) || 'Activación',
           completado: Boolean(item.completado),
           sesionItemId: item.id,
@@ -1229,7 +1232,7 @@
     const mapActivacion = new Map();
     baseActivacion.forEach(a => mapActivacion.set(a.id, { ...a, completado: Boolean(activacionesHoy[a.id]) }));
     extraActSesion.forEach(a => {
-      const done = Boolean(activacionesHoy[a.id] || a.completado);
+      const done = tieneEntradaActEstandar ? Boolean(a.completado) : Boolean(activacionesHoy[a.id] || a.completado);
       mapActivacion.set(a.id, { ...a, completado: done });
     });
     const listaActivacionHoy = Array.from(mapActivacion.values());
@@ -1256,6 +1259,7 @@
       });
     const listaMovilidadHoy = [...movilidadHoy, ...movExtraSesion];
     const hayMovilidadPrevia = (state.movilidad || []).some(m => !m.deleted && m.fecha && m.fecha < (entActivo.fecha || hoyISO));
+    const entradaStdHoy = Engine.getEntradaEstandar(state);
 
     // 3. Ejercicios principales (Bloque A, Bloque B, Cierre) + AMRAP
     const bloquesAmrapHoy = (state.bloquesAmrap || []).filter(b => !b.deleted);
@@ -1442,6 +1446,19 @@
             </div>`}
           </div>
 
+          <div class="estandar-session-bar">
+            <div class="estandar-session-info">
+              <strong>${entradaStdHoy.configurada ? 'Entrada estándar guardada' : 'Entrada estándar'}</strong>
+              <small>${entradaStdHoy.configurada
+                ? `${entradaStdHoy.activacion.length} act · ${entradaStdHoy.movilidad.length} mov (precarga automática)`
+                : 'Guardá esta activación y movilidad para no cargarla cada día'}</small>
+            </div>
+            <div class="estandar-session-actions">
+              <button type="button" class="btn-secondary btn-sm" data-action="save-entrada-estandar">${entradaStdHoy.configurada ? 'Actualizar' : 'Dejar estándar'}</button>
+              <button type="button" class="btn-link" data-action="open-entrada-estandar-modal">Editar</button>
+            </div>
+          </div>
+
           ${bloquesAmrapHoy.map(b => `
             <div class="amrap-card" style="padding: 10px 12px;">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
@@ -1517,6 +1534,7 @@
     const catalogoFiltrado = catalogo.filter(e => catalogoFiltroGrupo === 'todos' || e.grupoMuscular === catalogoFiltroGrupo);
     const nombreGrupo = g => (g === 'todos' ? 'Todos' : g === 'activacion' ? 'Activación' : g === 'amrap' ? 'AMRAP' : g.charAt(0).toUpperCase() + g.slice(1));
     const plantillas = Engine.PLANTILLAS_INICIO || [];
+    const entradaStd = Engine.getEntradaEstandar(state);
 
     return `
       <div class="onepage-view">
@@ -1534,23 +1552,35 @@
             </div>
           </div>
 
-          ${rutinas.length === 0 ? `
-            <div class="empty-state">
-              <span class="empty-state-icon">${renderIcon('clipboard')}</span>
-              <strong>Todavía no tenés rutinas</strong>
-              <p>Empezá en 1 toque con una plantilla base o armá la tuya desde cero.</p>
-              <div class="starter-tpl-grid">
-                ${plantillas.map(tpl => `
-                  <button type="button" class="starter-tpl-btn" data-action="apply-starter-template" data-template-id="${h(tpl.id)}">
-                    <strong>${h(tpl.nombre)}</strong>
-                    <small>${h(tpl.subtitulo)}</small>
-                  </button>
-                `).join('')}
+          <div class="onepage-scroll-list">
+            <div class="card entrada-estandar-card">
+              <div class="entrada-estandar-header">
+                <div class="entrada-estandar-title">
+                  <strong>Activación y Movilidad estándar</strong>
+                  <small>${entradaStd.configurada
+                    ? `${entradaStd.activacion.length} activación · ${entradaStd.movilidad.length} movilidad · precarga automática`
+                    : `Base (${entradaStd.activacion.length} act${entradaStd.movilidad.length ? ` · ${entradaStd.movilidad.length} mov` : ''}) · tocá Configurar`}</small>
+                </div>
+                <button type="button" class="btn-secondary btn-sm" data-action="open-entrada-estandar-modal">${entradaStd.configurada ? 'Editar' : 'Configurar'}</button>
               </div>
-              <button type="button" class="btn-secondary" data-action="open-rutina-builder" style="width: auto; margin-top: 4px;">Crear rutina personalizada</button>
             </div>
-          ` : `
-            <div class="onepage-scroll-list">
+
+            ${rutinas.length === 0 ? `
+              <div class="empty-state">
+                <span class="empty-state-icon">${renderIcon('clipboard')}</span>
+                <strong>Todavía no tenés rutinas</strong>
+                <p>Empezá en 1 toque con una plantilla base o armá la tuya desde cero.</p>
+                <div class="starter-tpl-grid">
+                  ${plantillas.map(tpl => `
+                    <button type="button" class="starter-tpl-btn" data-action="apply-starter-template" data-template-id="${h(tpl.id)}">
+                      <strong>${h(tpl.nombre)}</strong>
+                      <small>${h(tpl.subtitulo)}</small>
+                    </button>
+                  `).join('')}
+                </div>
+                <button type="button" class="btn-secondary" data-action="open-rutina-builder" style="width: auto; margin-top: 4px;">Crear rutina personalizada</button>
+              </div>
+            ` : `
               ${rutinas.map(r => `
                 <div class="card rutina-card">
                   <div class="row-between">
@@ -1587,8 +1617,8 @@
                   </div>
                 </div>
               `).join('')}
-            </div>
-          `}
+            `}
+          </div>
         ` : `
           <div class="chip-scroller">
             ${GRUPOS_CATALOGO.map(g => `
@@ -3374,12 +3404,15 @@
           return 0;
         });
 
-      const esModoMovilidad = activeModal.mode === 'workout-movilidad' || activeModal.bloque === 'movilidad';
+      const esEstandarPicker = activeModal.mode === 'estandar-activacion' || activeModal.mode === 'estandar-movilidad';
+      const esModoMovilidad = activeModal.mode === 'workout-movilidad' || activeModal.mode === 'estandar-movilidad' || activeModal.bloque === 'movilidad';
       const esModoPesoDocente = activeModal.mode === 'docente-day' && activeModal.bloque !== 'activacion';
       const mostrarPesoPicker = esModoMovilidad || esModoPesoDocente;
       const esModoAmrap = activeModal.mode === 'append-to-amrap';
       const bloqueLabelMap = { activacion: 'Activación', movilidad: 'Movilidad', A: 'Fuerza A', B: 'Fuerza B', cierre: 'Cierre' };
-      const destino = esModoAmrap ? 'tu AMRAP' : (activeModal.bloque && bloqueLabelMap[activeModal.bloque]) || '';
+      const destino = esEstandarPicker
+        ? (activeModal.mode === 'estandar-activacion' ? 'Activación estándar' : 'Movilidad estándar')
+        : (esModoAmrap ? 'tu AMRAP' : (activeModal.bloque && bloqueLabelMap[activeModal.bloque]) || '');
       const nombreGrupo = g => (g === 'todos' ? 'Todos' : g === 'activacion' ? 'Activación' : g === 'amrap' ? 'AMRAP' : g.charAt(0).toUpperCase() + g.slice(1));
       const prevList = overlay.querySelector('.picker-list');
       const prevScroll = prevList ? prevList.scrollTop : 0;
@@ -4436,6 +4469,117 @@
       `;
       return;
     }
+
+    if (activeModal.type === 'entrada-estandar') {
+      const std = Engine.getEntradaEstandar(state);
+      const sesionAbierta = Boolean(Engine.getEntrenamientoActivo(state));
+      const ejAll = [...(Engine.CATALOGO_EJERCICIOS || []), ...(state.ejercicios || [])];
+      const renderStdList = (seg, items) => {
+        if (!items || items.length === 0) {
+          return `<p class="empty-hint" style="margin: 4px 0;">Sin ejercicios en ${seg === 'activacion' ? 'Activación' : 'Movilidad'}.</p>`;
+        }
+        return `
+          <div class="estandar-list">
+            ${items.map((item, idx) => {
+              const ejRef = ejAll.find(e => e.id === item.ejercicioId);
+              const media = ejRef ? Engine.resolveEjercicioMedia(ejRef) : {};
+              return `
+                <div class="estandar-row">
+                  ${media.illustrationUrl ? `<img class="check-row-img" src="${h(media.illustrationUrl)}" alt="" loading="lazy">` : ''}
+                  <div class="check-row-text">
+                    <strong>${h(item.nombre)}</strong>
+                    <small>${String(item.repsObjetivo || '').includes('×') ? h(item.repsObjetivo) : `${item.seriesObjetivo || 2} series × ${h(item.repsObjetivo || '10')}`}${Number(item.pesoObjetivo) > 0 ? ` · ${item.pesoObjetivo} kg` : ''}</small>
+                  </div>
+                  <div class="estandar-row-btns">
+                    <button type="button" class="btn-icon-action" data-action="estandar-move-item" data-segmento="${seg}" data-ejercicio-id="${h(item.ejercicioId)}" data-dir="up" ${idx === 0 ? 'disabled' : ''} title="Subir">${renderIcon('chevronUp')}</button>
+                    <button type="button" class="btn-icon-action" data-action="estandar-move-item" data-segmento="${seg}" data-ejercicio-id="${h(item.ejercicioId)}" data-dir="down" ${idx === items.length - 1 ? 'disabled' : ''} title="Bajar">${renderIcon('chevronDown')}</button>
+                    <button type="button" class="btn-icon-action" data-action="open-edit-estandar-item" data-segmento="${seg}" data-ejercicio-id="${h(item.ejercicioId)}" title="Editar">${renderIcon('edit')}</button>
+                    <button type="button" class="btn-icon-action danger" data-action="estandar-remove-item" data-segmento="${seg}" data-ejercicio-id="${h(item.ejercicioId)}" title="Quitar">${renderIcon('x')}</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      };
+
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width: 500px; padding: 16px; gap: 12px;">
+          <div class="modal-header-sticky">
+            <div>
+              <h2 class="modal-title">Activación y Movilidad estándar</h2>
+              <span class="net-status" style="margin: 0;">Se precarga destildada al iniciar cada sesión</span>
+            </div>
+            <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
+          </div>
+
+          <div class="entrada-estandar-sec">
+            <div class="row-between">
+              <strong style="font-size: 13.5px;">Activación (${std.activacion.length})</strong>
+              <button type="button" class="btn-secondary btn-sm" data-action="open-catalog-picker" data-mode="estandar-activacion" data-bloque="activacion" data-filter-group="activacion">
+                ${renderIcon('plus')} Agregar
+              </button>
+            </div>
+            ${renderStdList('activacion', std.activacion)}
+          </div>
+
+          <div class="entrada-estandar-sec">
+            <div class="row-between">
+              <strong style="font-size: 13.5px;">Movilidad (${std.movilidad.length})</strong>
+              <button type="button" class="btn-secondary btn-sm" data-action="open-catalog-picker" data-mode="estandar-movilidad" data-bloque="movilidad" data-filter-group="movilidad">
+                ${renderIcon('plus')} Agregar
+              </button>
+            </div>
+            ${renderStdList('movilidad', std.movilidad)}
+          </div>
+
+          <div class="modal-actions">
+            ${sesionAbierta ? `<button type="button" class="btn-secondary" data-action="apply-estandar-to-today">Cargar en sesión actual</button>` : ''}
+            <button type="button" class="btn-primary" data-action="close-modal">Listo</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (activeModal.type === 'edit-estandar-item') {
+      const seg = activeModal.segmento === 'movilidad' ? 'movilidad' : 'activacion';
+      const std = Engine.getEntradaEstandar(state);
+      const item = (std[seg] || []).find(x => x.ejercicioId === activeModal.ejercicioId);
+      if (!item) {
+        activeModal = { type: 'entrada-estandar' };
+        renderModals();
+        return;
+      }
+      const mostrarPeso = seg === 'movilidad' || Number(item.pesoObjetivo) > 0;
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width: 420px; padding: 16px; gap: 12px;">
+          <div class="modal-header-sticky">
+            <div>
+              <h2 class="modal-title">${h(item.nombre)}</h2>
+              <span class="net-status" style="margin: 0;">${seg === 'movilidad' ? 'Movilidad estándar' : 'Activación estándar'}</span>
+            </div>
+            <button type="button" class="btn-close-modal" data-action="open-entrada-estandar-modal" title="Volver">${renderIcon('x')}</button>
+          </div>
+          <form data-action="submit-edit-estandar-item" style="display: flex; flex-direction: column; gap: 10px;">
+            <div class="picker-params" style="grid-template-columns: ${mostrarPeso ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)'};">
+              <label><span>Series</span><input type="number" id="std-item-series" class="form-input" value="${h(String(item.seriesObjetivo || 2))}" min="1" max="12" inputmode="numeric" required></label>
+              <label><span>Reps / tiempo</span><input type="text" id="std-item-reps" class="form-input" value="${h(String(item.repsObjetivo || '10'))}" required></label>
+              ${mostrarPeso ? `<label><span>Peso (kg)</span><input type="text" id="std-item-peso" class="form-input" value="${h(String(item.pesoObjetivo || 0))}" inputmode="decimal" data-select-on-focus="1"></label>` : ''}
+            </div>
+            <label class="form-group">
+              <span class="form-label">Notas (opcional)</span>
+              <input type="text" id="std-item-notas" class="form-input" value="${h(item.notas || '')}" placeholder="Ej. pausa de 2s, banda verde">
+            </label>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" data-action="open-entrada-estandar-modal">Cancelar</button>
+              <button type="submit" class="btn-primary">Guardar</button>
+            </div>
+          </form>
+        </div>
+      `;
+      return;
+    }
   }
 
   // ==========================================
@@ -5028,6 +5172,25 @@
         return;
       }
 
+      // Caso 2D: Agregar ejercicio a la Activación / Movilidad estándar
+      if (activeModal && (activeModal.mode === 'estandar-activacion' || activeModal.mode === 'estandar-movilidad')) {
+        const segStd = activeModal.mode === 'estandar-movilidad' ? 'movilidad' : 'activacion';
+        Store.commit(s =>
+          Engine.agregarAEntradaEstandar(s, segStd, {
+            ejercicioId: ejObj.id,
+            nombre: ejObj.nombre,
+            seriesObjetivo: seriesObj || ejObj.seriesSugeridas || 2,
+            repsObjetivo: repsObj || ejObj.repsSugeridas || '12',
+            pesoObjetivo: pesoObj || 0,
+            notas: ejObj.notas || ''
+          })
+        );
+        activeModal = { type: 'entrada-estandar' };
+        showToast(`✓ "${ejObj.nombre}" guardado en ${segStd === 'movilidad' ? 'Movilidad' : 'Activación'} estándar.`);
+        render();
+        return;
+      }
+
       // Caso 3: Agregar a la rutina/módulo de hoy
       const targetBloque = (activeModal && activeModal.bloque)
         || (ejObj.grupoMuscular === 'activacion' ? 'activacion' : (ejObj.grupoMuscular === 'movilidad' ? 'movilidad' : 'A'));
@@ -5242,6 +5405,22 @@
         });
         activeModal = null;
         showToast(`✓ "${nombre}" creado y agregado al día del alumno.`);
+        render();
+        return;
+      }
+
+      if (newEjId && ctx && (ctx.mode === 'estandar-activacion' || ctx.mode === 'estandar-movilidad')) {
+        const segStd = ctx.mode === 'estandar-movilidad' ? 'movilidad' : 'activacion';
+        Store.commit(s => Engine.agregarAEntradaEstandar(s, segStd, {
+          ejercicioId: newEjId,
+          nombre,
+          seriesObjetivo: seriesSugeridas,
+          repsObjetivo: repsSugeridas,
+          pesoObjetivo: 0,
+          notas
+        }));
+        activeModal = { type: 'entrada-estandar' };
+        showToast(`✓ "${nombre}" creado y guardado en ${segStd === 'movilidad' ? 'Movilidad' : 'Activación'} estándar.`);
         render();
         return;
       }
@@ -6859,6 +7038,67 @@
       a.click();
       URL.revokeObjectURL(url);
       showToast('✓ Backup descargado.');
+    },
+
+    'save-entrada-estandar': () => {
+      Store.commit(s => Engine.guardarEntradaEstandarDesdeSesion(s));
+      const std = Engine.getEntradaEstandar(Store.getState());
+      showToast(`✓ Entrada estándar guardada (${std.activacion.length} act · ${std.movilidad.length} mov).`);
+      render();
+    },
+
+    'open-entrada-estandar-modal': () => {
+      activeModal = { type: 'entrada-estandar' };
+      renderModals();
+    },
+
+    'estandar-move-item': el => {
+      const seg = el.getAttribute('data-segmento');
+      const ejId = el.getAttribute('data-ejercicio-id');
+      const dir = el.getAttribute('data-dir');
+      if (!ejId || !dir) return;
+      Store.commit(s => Engine.reordenarEntradaEstandar(s, seg, ejId, dir));
+      renderModals();
+    },
+
+    'estandar-remove-item': el => {
+      const seg = el.getAttribute('data-segmento');
+      const ejId = el.getAttribute('data-ejercicio-id');
+      if (!ejId) return;
+      Store.commit(s => Engine.quitarDeEntradaEstandar(s, seg, ejId));
+      showToast('Quitado de la entrada estándar.');
+      renderModals();
+    },
+
+    'open-edit-estandar-item': el => {
+      const seg = el.getAttribute('data-segmento');
+      const ejId = el.getAttribute('data-ejercicio-id');
+      if (!ejId) return;
+      activeModal = { type: 'edit-estandar-item', segmento: seg, ejercicioId: ejId };
+      renderModals();
+    },
+
+    'submit-edit-estandar-item': () => {
+      if (!activeModal || activeModal.type !== 'edit-estandar-item') return;
+      const seg = activeModal.segmento;
+      const ejId = activeModal.ejercicioId;
+      const series = document.getElementById('std-item-series')?.value;
+      const reps = document.getElementById('std-item-reps')?.value;
+      const pesoEl = document.getElementById('std-item-peso');
+      const notas = document.getElementById('std-item-notas')?.value;
+      const patch = { seriesObjetivo: series, repsObjetivo: reps, notas };
+      if (pesoEl) patch.pesoObjetivo = pesoEl.value;
+      Store.commit(s => Engine.editarItemEntradaEstandar(s, seg, ejId, patch));
+      activeModal = { type: 'entrada-estandar' };
+      showToast('✓ Cambios guardados en tu estándar.');
+      render();
+    },
+
+    'apply-estandar-to-today': () => {
+      Store.commit(s => Engine.aplicarEntradaEstandarASesion(s));
+      activeModal = null;
+      showToast('✓ Activación y movilidad estándar cargadas en la sesión.');
+      render();
     }
   };
 

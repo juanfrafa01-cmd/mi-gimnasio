@@ -134,6 +134,13 @@
       ejerciciosSesionHoy: Array.isArray(rawState.ejerciciosSesionHoy) ? rawState.ejerciciosSesionHoy : [],
       movilidad: Array.isArray(rawState.movilidad) ? rawState.movilidad : (Array.isArray(rawState.movilidadSesion) ? rawState.movilidadSesion : []),
       activacionesHoy: (rawState.activacionesHoy && typeof rawState.activacionesHoy === 'object') ? rawState.activacionesHoy : {},
+      entradaEstandar: (rawState.entradaEstandar && typeof rawState.entradaEstandar === 'object')
+        ? {
+            activacion: Array.isArray(rawState.entradaEstandar.activacion) ? rawState.entradaEstandar.activacion : [],
+            movilidad: Array.isArray(rawState.entradaEstandar.movilidad) ? rawState.entradaEstandar.movilidad : [],
+            updatedAt: Number(rawState.entradaEstandar.updatedAt || 0) || null
+          }
+        : null,
       bloquesAmrap: Array.isArray(rawState.bloquesAmrap) ? rawState.bloquesAmrap : [],
       sugerencias: Array.isArray(rawState.sugerencias) ? rawState.sugerencias : [],
       readinessLogs: Array.isArray(rawState.readinessLogs) ? rawState.readinessLogs : [],
@@ -1074,6 +1081,7 @@
         activaciones: st.activaciones && typeof st.activaciones === 'object' ? st.activaciones : {},
         activacionesExcluidas: st.activacionesExcluidas && typeof st.activacionesExcluidas === 'object' ? st.activacionesExcluidas : {},
         ejerciciosExcluidosHoy: st.ejerciciosExcluidosHoy && typeof st.ejerciciosExcluidosHoy === 'object' ? st.ejerciciosExcluidosHoy : {},
+        entradaEstandar: (st.entradaEstandar && typeof st.entradaEstandar === 'object') ? st.entradaEstandar : null,
         movilidad: Array.isArray(st.movilidad) ? st.movilidad.slice(0, 120) : [],
         bloquesAmrap: Array.isArray(st.bloquesAmrap) ? st.bloquesAmrap : [],
         checkinsGym: Array.isArray(st.checkinsGym) ? st.checkinsGym.slice(0, 80) : [],
