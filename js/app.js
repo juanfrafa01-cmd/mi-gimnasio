@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.15.0';
+  const APP_VERSION = '3.16.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -100,32 +100,56 @@
     objetivoCorto: ''
   };
 
+  const ESTADOS_READINESS_LABELS = new Set(['Excelente', 'Con energía', 'Normal', 'Cansado', 'Con molestia', 'Bien']);
+
+  function limpiarObsRedundante(obs, estadoGen) {
+    const t = String(obs || '').trim();
+    if (!t) return '';
+    if (estadoGen && t === String(estadoGen).trim()) return '';
+    if (ESTADOS_READINESS_LABELS.has(t)) return '';
+    return t;
+  }
+
+  function resetDraftReadinessParaFecha(state, fechaISO, uKey, opts = {}) {
+    const limpiarComentario = Boolean(opts.limpiarComentario);
+    const logs = (state && Array.isArray(state.readinessLogs)) ? state.readinessLogs : [];
+    const logDia = logs.find(r => r.fecha === fechaISO && !r.deleted) || null;
+    if (logDia) {
+      draftReadiness = {
+        userKey: uKey,
+        fecha: fechaISO,
+        estadoGeneral: logDia.estadoGeneral || 'Con energía',
+        energia: String(logDia.energia || 4),
+        estres: String(logDia.estres || 1),
+        sueno: String(logDia.sueno || 5),
+        alimentacion: String(logDia.alimentacion || 5),
+        zonaDolor: limpiarComentario ? '' : (logDia.zonaDolor || ''),
+        observacionAlumno: limpiarComentario ? '' : limpiarObsRedundante(logDia.observacionAlumno, logDia.estadoGeneral)
+      };
+      return;
+    }
+    draftReadiness = {
+      userKey: uKey,
+      fecha: fechaISO,
+      estadoGeneral: 'Con energía',
+      energia: '4',
+      estres: '1',
+      sueno: '5',
+      alimentacion: '5',
+      zonaDolor: '',
+      observacionAlumno: ''
+    };
+  }
+
   function syncSaludDraftsWithState(state, userOrForce) {
     const force = userOrForce === true;
     const uObj = (userOrForce && typeof userOrForce === 'object') ? userOrForce : Store.user;
     const uKey = uObj ? uObj.username : 'anon';
     const p = (state && state.perfil) || {};
     const hoyISO = Engine.todayISO();
-    const targetFecha = draftReadiness.fecha || hoyISO;
-    const logFecha = state && Array.isArray(state.readinessLogs)
-      ? state.readinessLogs.find(r => r.fecha === targetFecha && !r.deleted)
-      : null;
-    const lastLog = logFecha || (state && Array.isArray(state.readinessLogs)
-      ? state.readinessLogs.find(r => !r.deleted)
-      : null);
 
     if (force || draftReadiness.userKey !== uKey) {
-      draftReadiness = {
-        userKey: uKey,
-        fecha: hoyISO,
-        estadoGeneral: lastLog ? (lastLog.estadoGeneral || lastLog.observacionAlumno || 'Bien') : 'Bien',
-        energia: lastLog ? String(lastLog.energia || 4) : '4',
-        estres: lastLog ? String(lastLog.estres || 1) : '1',
-        sueno: lastLog ? String(lastLog.sueno || 5) : '5',
-        alimentacion: lastLog ? String(lastLog.alimentacion || 5) : '5',
-        zonaDolor: lastLog ? (lastLog.zonaDolor || '') : '',
-        observacionAlumno: lastLog ? (lastLog.observacionAlumno || '') : ''
-      };
+      resetDraftReadinessParaFecha(state, hoyISO, uKey);
     }
 
     if (force || draftPerfil.userKey !== uKey) {
@@ -1666,31 +1690,12 @@
     const seriesActivas = (state.series || []).filter(s => !s.deleted && s.completada);
     const volumenTotal = seriesActivas.reduce((acc, s) => acc + Engine.computeVolumenSerie(s, todosEjerciciosMap), 0);
 
-    // 1. Construir lista de EJERCICIOS REALIZADOS (jamás mostrar ejercicios que nunca hizo)
+    // 1. Construir lista de EJERCICIOS REALIZADOS con resumen histórico completo desde Engine
     const ejerciciosRealizados = [];
     todosEjerciciosMap.forEach(ej => {
-      const historial = Engine.getHistorialCompletoEjercicio(state, ej.id);
-      if (historial && historial.length > 0) {
-        const prev = Engine.getUltimaSesionEjercicio(state, ej.id);
-        const totalSeries = historial.reduce((acc, hItem) => acc + (hItem.series ? hItem.series.length : 0), 0);
-        let mejorPeso = 0;
-        let mejorReps = 0;
-        historial.forEach(hItem => {
-          if (hItem.mejorSerie && (hItem.mejorSerie.pesoKg > mejorPeso || (hItem.mejorSerie.pesoKg === mejorPeso && hItem.mejorSerie.reps > mejorReps))) {
-            mejorPeso = hItem.mejorSerie.pesoKg;
-            mejorReps = hItem.mejorSerie.reps;
-          }
-        });
-        ejerciciosRealizados.push({
-          ej,
-          historial,
-          prev,
-          totalClases: historial.length,
-          totalSeries,
-          mejorPeso,
-          mejorReps,
-          ultimaFecha: (prev && prev.fecha) || (historial[0] && historial[0].fecha) || ''
-        });
+      const resumen = Engine.computeResumenEjercicioHistorico(state, ej.id);
+      if (resumen && resumen.totalClases > 0) {
+        ejerciciosRealizados.push(resumen);
       }
     });
 
@@ -1870,55 +1875,33 @@
                 <p>Acá vas a ver solo los ejercicios que realmente hiciste, con tu mejor marca.</p>
               </div>
             ` : `<p class="empty-hint">Nada coincide con "${h(historialBusqueda)}".</p>`) : ejerciciosFiltrados.map(item => {
-              const { ej, historial, totalClases, totalSeries, mejorPeso, mejorReps } = item;
-              const media = Engine.resolveEjercicioMedia(ej);
-              const isExpanded = expandedHistorialEjIds.has(ej.id);
-              const miniPts = isExpanded ? [...historial].reverse().slice(-8) : [];
-              const miniMax = miniPts.length ? Math.max(1, ...miniPts.map(s => Number(s.mejorSerie?.pesoKg) || 0)) : 1;
+              const { ej, totalClases, totalSeries, mejorPeso, mejorReps, mejor1RM, volumenAcumulado, ultimaFecha, deltaPesoKg } = item;
+              const media = item.media || Engine.resolveEjercicioMedia(ej);
+              const subMeta = [
+                `${totalClases} ${totalClases === 1 ? 'clase' : 'clases'}`,
+                `${totalSeries} ser.`,
+                kg(volumenAcumulado),
+                mejor1RM > 0 ? `1RM ${mejor1RM} kg` : ''
+              ].filter(Boolean).join(' · ');
+              const deltaTxt = totalClases >= 2 && deltaPesoKg !== 0
+                ? `${deltaPesoKg > 0 ? '+' : ''}${deltaPesoKg} kg`
+                : (ultimaFecha ? fechaCorta(ultimaFecha) : '');
               return `
-                <div class="card hist-card">
-                  <button type="button" class="hist-ej-head" data-action="toggle-expand-historial-ej" data-ejercicio-id="${h(ej.id)}" aria-expanded="${isExpanded}">
-                    <span class="ej-thumb" style="width: 42px; height: 42px;">
-                      ${media.illustrationUrl ? `<img class="ej-thumb-img" src="${h(media.illustrationUrl)}" alt="" loading="lazy">` : `<span class="ej-thumb-fallback">${h((ej.nombre || 'EJ').slice(0, 2).toUpperCase())}</span>`}
-                    </span>
-                    <span class="rutina-row-text">
-                      <strong>${h(ej.nombre)}</strong>
-                      <small>${totalClases} ${totalClases === 1 ? 'clase' : 'clases'} · ${totalSeries} series</small>
-                    </span>
-                    <span class="hist-best"><strong>${mejorPeso} kg</strong><small>× ${mejorReps} mejor</small></span>
-                    ${isExpanded ? renderIcon('chevronUp') : renderIcon('chevronDown')}
-                  </button>
-                  ${isExpanded ? `
-                    <div class="rutina-ej-list">
-                      ${miniPts.length > 0 ? `
-                        <div class="vol-bar-chart vol-bar-chart-mini">
-                          ${miniPts.map(s => {
-                            const pKg = Number(s.mejorSerie?.pesoKg) || 0;
-                            const pct = Math.max(14, Math.round((pKg / miniMax) * 100));
-                            const fP = String(s.fecha || '').split('-');
-                            const ddmm = fP.length === 3 ? `${fP[2]}/${fP[1]}` : '';
-                            return `
-                              <button type="button" class="vol-bar-col" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(ej.id)}" data-fecha="${h(s.fecha)}">
-                                <span class="vol-bar-val">${pKg}</span>
-                                <span class="vol-bar-track-v"><i class="vol-bar-fill-v" style="height: ${pct}%;"></i></span>
-                                <span class="vol-bar-lbl">${h(ddmm)}</span>
-                              </button>
-                            `;
-                          }).join('')}
-                        </div>
-                      ` : ''}
-                      ${historial.map(sesion => `
-                        <button type="button" class="rutina-ej rutina-ej-btn" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(ej.id)}" data-fecha="${h(sesion.fecha)}">
-                          <span class="rutina-ej-name">${h(fechaCorta(sesion.fecha))}</span>
-                          <span class="rutina-ej-meta">${sesion.series.length} × ${sesion.mejorSerie.pesoKg} kg × ${sesion.mejorSerie.reps} →</span>
-                        </button>
-                      `).join('')}
-                      <button type="button" class="btn-link" data-action="jump-evolucion-ej" data-ejercicio-id="${h(ej.id)}" style="align-self: flex-end; font-size: 12px; padding-top: 2px;">
-                        Ver gráfico completo en Evolución →
-                      </button>
-                    </div>
-                  ` : ''}
-                </div>
+                <button type="button" class="card hist-card hist-ej-btn" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(ej.id)}">
+                  <span class="ej-thumb" style="width: 44px; height: 44px;">
+                    ${media.illustrationUrl ? `<img class="ej-thumb-img" src="${h(media.illustrationUrl)}" alt="" loading="lazy">` : `<span class="ej-thumb-fallback">${h((ej.nombre || 'EJ').slice(0, 2).toUpperCase())}</span>`}
+                  </span>
+                  <span class="rutina-row-text" style="text-align: left;">
+                    <strong>${h(ej.nombre)}</strong>
+                    <small>${h(subMeta)}</small>
+                    <small class="hist-ej-foot">${h(ej.grupoMuscular || '')}${ej.equipo ? ` · ${h(ej.equipo)}` : ''}${deltaTxt ? ` · ${h(deltaTxt)}` : ''}</small>
+                  </span>
+                  <span class="hist-best">
+                    <strong>${mejorPeso} kg</strong>
+                    <small>× ${mejorReps} mejor</small>
+                    <span class="hist-ej-link">Ver todo →</span>
+                  </span>
+                </button>
               `;
             }).join('')
           ))}
@@ -3981,6 +3964,117 @@
       return;
     }
 
+    if (activeModal.type === 'detalle-ej-historico') {
+      const det = Engine.computeResumenEjercicioHistorico(state, activeModal.ejercicioId);
+      if (!det) {
+        activeModal = null;
+        overlay.remove();
+        lastRenderedModalType = null;
+        return;
+      }
+      const chartMax = det.serieGrafico.length
+        ? Math.max(1, ...det.serieGrafico.map(pt => Number(pt.mejorPeso) || 0))
+        : 1;
+      const progVal = det.totalClases >= 2
+        ? `${det.deltaPesoKg > 0 ? '+' : ''}${det.deltaPesoKg} kg`
+        : `${det.ultimoPeso} kg`;
+      const progSub = det.totalClases >= 2
+        ? (det.deltaPesoPct != null ? `${det.deltaPesoPct > 0 ? '+' : ''}${det.deltaPesoPct}% peso` : 'vs 1ª clase')
+        : '1ª sesión';
+      const tipoLabel = t => (t === 'dropset' ? 'Drop' : t === 'fallo' ? 'Fallo' : '');
+
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width: 520px; gap: 12px;">
+          <div class="modal-header-sticky">
+            <div class="det-ej-hdr">
+              <div class="ej-thumb" data-action="view-ejercicio" data-ejercicio-id="${h(det.ej.id)}" style="width: 44px; height: 44px; flex-shrink: 0;" title="Ver técnica">
+                ${det.media && det.media.illustrationUrl ? `<img class="ej-thumb-img" src="${h(det.media.illustrationUrl)}" alt="" loading="lazy">` : `<div class="ej-thumb-fallback">${h((det.ej.nombre || 'EJ').slice(0, 2).toUpperCase())}</div>`}
+              </div>
+              <div style="min-width: 0;">
+                <h2 class="modal-title" style="font-size: 16.5px;">${h(det.ej.nombre)}</h2>
+                <span class="net-status" style="margin: 2px 0 0; text-transform: capitalize;">${h(det.ej.grupoMuscular || 'General')}${det.ej.equipo ? ` · ${h(det.ej.equipo)}` : ''} · Última ${h(formatFechaDMY(det.ultimaFecha))}</span>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+              <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(det.ej.id)}" title="Ver técnica">${renderIcon('eye')}</button>
+              <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
+            </div>
+          </div>
+
+          <div class="det-ej-kpi-grid">
+            <div class="kpi"><strong>${det.mejorPeso} kg</strong><span>× ${det.mejorReps} mejor</span></div>
+            <div class="kpi"><strong>${det.mejor1RM} kg</strong><span>1RM est.</span></div>
+            <div class="kpi"><strong>${h(progVal)}</strong><span>${h(progSub)}</span></div>
+            <div class="kpi"><strong>${det.volumenAcumulado.toLocaleString('es-AR')}</strong><span>kg movidos</span></div>
+            <div class="kpi"><strong>${det.totalClases} ${det.totalClases === 1 ? 'cl.' : 'cl.'}</strong><span>${det.totalSeries} ser. · ${det.totalReps} rep.</span></div>
+            <div class="kpi"><strong>${det.rpePromedio != null ? `RPE ${det.rpePromedio}` : `${det.ultimoPeso} kg`}</strong><span>${det.rpePromedio != null ? 'promedio' : `últ. × ${det.ultimasReps}`}</span></div>
+          </div>
+
+          ${det.esMancuernaBilateral ? `<p class="picker-free-hint" style="margin: 0;">Peso anotado por mancuerna · volumen calculado ×2.</p>` : ''}
+
+          ${det.serieGrafico.length > 0 ? `
+            <div class="det-ej-chart-box">
+              <div class="row-between">
+                <strong style="font-size: 12.5px;">Evolución de carga (${det.serieGrafico.length} sesiones)</strong>
+                <small style="font-size: 11px; color: var(--text-dim);">Tocá una barra para ver fecha</small>
+              </div>
+              <div class="vol-bar-chart vol-bar-chart-mini">
+                ${det.serieGrafico.map(pt => {
+                  const pKg = Number(pt.mejorPeso) || 0;
+                  const pct = Math.max(14, Math.round((pKg / chartMax) * 100));
+                  const fP = String(pt.fecha || '').split('-');
+                  const ddmm = fP.length === 3 ? `${fP[2]}/${fP[1]}` : '';
+                  return `
+                    <button type="button" class="vol-bar-col" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(det.ej.id)}" data-fecha="${h(pt.fecha)}" title="${h(formatFechaDMY(pt.fecha))}: ${pKg} kg">
+                      <span class="vol-bar-val">${pKg}</span>
+                      <span class="vol-bar-track-v"><i class="vol-bar-fill-v" style="height: ${pct}%;"></i></span>
+                      <span class="vol-bar-lbl">${h(ddmm)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="det-ej-sesiones-list">
+            <strong style="font-size: 13px;">Todas las sesiones (${det.sesiones.length})</strong>
+            ${det.sesiones.map(ses => `
+              <div class="det-ej-sesion-card">
+                <div class="row-between" style="gap: 8px;">
+                  <div style="min-width: 0;">
+                    <div class="det-ej-ses-top">
+                      <strong>${h(formatFechaDMY(ses.fecha))}</strong>
+                      ${ses.esPRPeso ? `<span class="badge badge-neon" style="font-size: 10px;">PR Peso</span>` : (ses.esPR1RM ? `<span class="badge" style="font-size: 10px;">PR 1RM</span>` : '')}
+                    </div>
+                    <small class="det-ej-ses-meta">${h(ses.nombreClase)} · ${ses.volumen.toLocaleString('es-AR')} kg · 1RM ${ses.est1RM} kg${ses.rpePromedio != null ? ` · RPE ${ses.rpePromedio}` : ''}</small>
+                  </div>
+                  ${ses.entrenamientoId && ses.entrenamientoId !== 'sin-id' ? `
+                    <button type="button" class="btn-link" data-action="open-detalle-clase" data-entrenamiento-id="${h(ses.entrenamientoId)}" style="flex-shrink: 0; font-size: 12px;">Ver clase</button>
+                  ` : ''}
+                </div>
+                <div class="det-ej-series-rows">
+                  ${ses.series.map(sr => `
+                    <div class="det-ej-serie-item">
+                      <span>S${sr.numeroSerie}${tipoLabel(sr.tipo) ? ` · ${tipoLabel(sr.tipo)}` : ''}</span>
+                      <strong>${sr.pesoKg} kg${sr.multiplicadorCarga === 2 ? ' c/u' : ''} × ${sr.reps}${sr.rpe != null ? ` · RPE ${sr.rpe}` : ''}</strong>
+                      <small>${sr.volumen.toLocaleString('es-AR')} kg</small>
+                    </div>
+                  `).join('')}
+                </div>
+                ${ses.notaClase ? `<p class="det-ej-ses-nota">Nota: ${h(ses.notaClase)}</p>` : ''}
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-action="jump-evolucion-ej" data-ejercicio-id="${h(det.ej.id)}">Ver en Evolución</button>
+            <button type="button" class="btn-primary" data-action="close-modal">Cerrar</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     if (activeModal.type === 'salud-dia') {
       const targetFecha = activeModal.fecha || Engine.todayISO();
       const pts = targetFecha.split('-').map(Number);
@@ -5568,6 +5662,10 @@
 
     'start-workout': el => {
       const rutinaId = el.getAttribute('data-rutina-id') || null;
+      const curState = Store.getState();
+      const uKey = Store.user ? Store.user.username : 'anon';
+      resetDraftReadinessParaFecha(curState, Engine.todayISO(), uKey, { limpiarComentario: true });
+      skipNextSaludCapture = true;
       Store.commit(s => Engine.iniciarEntrenamiento(s, rutinaId));
       activeTab = 'hoy';
       showToast('¡Entrenamiento en marcha!');
@@ -6092,6 +6190,9 @@
       const rutinaId = (el && el.getAttribute('data-rutina-id')) || null;
       const curState = Store.getState();
       const hoyISO = Engine.todayISO();
+      const uKey = Store.user ? Store.user.username : 'anon';
+      resetDraftReadinessParaFecha(curState, hoyISO, uKey, { limpiarComentario: true });
+      skipNextSaludCapture = true;
       const yaTieneSaludHoy = (curState && curState.readinessLogs || []).some(r => r.fecha === hoyISO && !r.deleted);
       Store.commit(state => Engine.registrarCheckinGym(state, {
         rutinaId,
@@ -6153,7 +6254,7 @@
           alimentacion: alimNum,
           dolorArticular: Boolean(draftReadiness.zonaDolor),
           zonaDolor: draftReadiness.zonaDolor || '',
-          observacionAlumno: draftReadiness.observacionAlumno || estGen
+          observacionAlumno: (draftReadiness.observacionAlumno || '').trim()
         });
         const ent = Engine.getEntrenamientoActivo(next);
         if (ent) {
@@ -6459,9 +6560,19 @@
       renderModals();
     },
 
+    'open-detalle-ej-historico': el => {
+      const ejercicioId = el.getAttribute('data-ejercicio-id');
+      if (!ejercicioId) return;
+      const tUser = isDocenteView() ? selectedAlumnoUsername : null;
+      activeModal = { type: 'detalle-ej-historico', ejercicioId, targetUsername: tUser };
+      renderModals();
+    },
+
     'jump-evolucion-ej': el => {
       const ejercicioId = el.getAttribute('data-ejercicio-id');
       if (!ejercicioId) return;
+      activeModal = null;
+      previousModal = null;
       evolucionEjercicioId = ejercicioId;
       evolucionEjFiltro = '';
       historicoModo = 'evolucion';
@@ -6562,18 +6673,9 @@
       captureSaludDraftsFromDOM();
       const date = el.getAttribute('data-date');
       if (!date) return;
-      draftReadiness.fecha = date;
       const state = Store.getState();
-      const log = (state.readinessLogs || []).find(r => r.fecha === date && !r.deleted);
-      if (log) {
-        draftReadiness.energia = String(log.energia || 4);
-        draftReadiness.estres = String(log.estres || 2);
-        draftReadiness.sueno = String(log.sueno || 4);
-        draftReadiness.alimentacion = String(log.alimentacion || 4);
-        draftReadiness.zonaDolor = log.zonaDolor || '';
-        draftReadiness.observacionAlumno = log.observacionAlumno || '';
-        draftReadiness.estadoGeneral = log.observacionAlumno || 'Excelente';
-      }
+      const uKey = Store.user ? Store.user.username : 'anon';
+      resetDraftReadinessParaFecha(state, date, uKey);
       isSaludFormOpen = true;
       isEditingSaludHoy = true;
       skipNextSaludCapture = true;
@@ -6588,18 +6690,9 @@
       captureSaludDraftsFromDOM();
       const date = el.value;
       if (!date) return;
-      draftReadiness.fecha = date;
       const state = Store.getState();
-      const log = (state.readinessLogs || []).find(r => r.fecha === date && !r.deleted);
-      if (log) {
-        draftReadiness.energia = String(log.energia || 4);
-        draftReadiness.estres = String(log.estres || 2);
-        draftReadiness.sueno = String(log.sueno || 4);
-        draftReadiness.alimentacion = String(log.alimentacion || 4);
-        draftReadiness.zonaDolor = log.zonaDolor || '';
-        draftReadiness.observacionAlumno = log.observacionAlumno || '';
-        draftReadiness.estadoGeneral = log.observacionAlumno || 'Excelente';
-      }
+      const uKey = Store.user ? Store.user.username : 'anon';
+      resetDraftReadinessParaFecha(state, date, uKey);
       isSaludFormOpen = true;
       isEditingSaludHoy = true;
       skipNextSaludCapture = true;
@@ -6621,9 +6714,6 @@
       if (energia) draftReadiness.energia = energia;
       if (estres) draftReadiness.estres = estres;
       if (sueno) draftReadiness.sueno = sueno;
-      if (!draftReadiness.observacionAlumno || ['Excelente', 'Con energía', 'Normal', 'Cansado', 'Con molestia'].includes(draftReadiness.observacionAlumno)) {
-        draftReadiness.observacionAlumno = estado;
-      }
       render();
     },
 
@@ -6644,13 +6734,14 @@
       Store.commit(s =>
         Engine.registrarReadiness(s, {
           fecha,
+          estadoGeneral: draftReadiness.estadoGeneral || 'Con energía',
           energia: draftReadiness.energia,
           estres: draftReadiness.estres,
           sueno: draftReadiness.sueno,
           alimentacion: draftReadiness.alimentacion || 4,
           dolorArticular: Boolean(draftReadiness.zonaDolor),
           zonaDolor: draftReadiness.zonaDolor,
-          observacionAlumno: draftReadiness.observacionAlumno || draftReadiness.estadoGeneral || ''
+          observacionAlumno: (draftReadiness.observacionAlumno || '').trim()
         })
       );
       isEditingSaludHoy = false;
@@ -6692,21 +6783,9 @@
     'edit-salud-dia-desde-modal': el => {
       const date = el.getAttribute('data-date');
       if (!date) return;
-      draftReadiness.fecha = date;
       const state = Store.getState();
-      const log = (state.readinessLogs || []).find(r => r.fecha === date && !r.deleted);
-      if (log) {
-        draftReadiness.energia = String(log.energia || 4);
-        draftReadiness.estres = String(log.estres || 2);
-        draftReadiness.sueno = String(log.sueno || 4);
-        draftReadiness.alimentacion = String(log.alimentacion || 4);
-        draftReadiness.zonaDolor = log.zonaDolor || '';
-        draftReadiness.observacionAlumno = log.observacionAlumno || '';
-        draftReadiness.estadoGeneral = log.estadoGeneral || log.observacionAlumno || 'Excelente';
-      } else {
-        draftReadiness.zonaDolor = '';
-        draftReadiness.observacionAlumno = '';
-      }
+      const uKey = Store.user ? Store.user.username : 'anon';
+      resetDraftReadinessParaFecha(state, date, uKey);
       isSaludFormOpen = true;
       isEditingSaludHoy = true;
       skipNextSaludCapture = true;

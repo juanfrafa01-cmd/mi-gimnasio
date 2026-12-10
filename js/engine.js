@@ -1640,7 +1640,8 @@
     { id: 'ej-press-hombro-pie-manc', nombre: 'Press de Hombros de Pie con Mancuernas', grupoMuscular: 'hombros', equipo: 'mancuerna', seriesSugeridas: 3, repsSugeridas: '10', gifSlug: 'db-shoulder-press', illustrationUrl: './icons/ejercicios/ej-press-hombro-manc.jpg', notas: 'De pie con glúteos y abdomen firmes para no arquear la zona lumbar; empujar mancuernas sobre la cabeza sin bloquear codos.', musculoActivo: 'Deltoides Anterior y Medio', orden: 74 },
     { id: 'ej-abs-con-disco', nombre: 'Abdominales / Crunch con Disco', grupoMuscular: 'core', equipo: 'disco', seriesSugeridas: 3, repsSugeridas: '20', gifSlug: 'cable-crunch', illustrationUrl: './icons/ejercicios/ej-ab-crunch-declinado.jpg', notas: 'Flexión torácica controlada sosteniendo el disco contra el pecho o con brazos extendidos sobre el torso.', musculoActivo: 'Recto Abdominal', orden: 95 },
     { id: 'ej-sentadilla-split-manc', nombre: 'Sentadilla Split Estática con Mancuernas', grupoMuscular: 'piernas', equipo: 'mancuerna', seriesSugeridas: 3, repsSugeridas: '10', gifSlug: 'bulgarian-split-squat', illustrationUrl: './icons/ejercicios/ej-estocadas-bulgaras.jpg', notas: 'Ambos pies apoyados en el piso en paso largo, descender verticalmente bajando la rodilla trasera cerca del suelo.', musculoActivo: 'Cuádriceps y Glúteo Mayor', orden: 58 },
-    { id: 'ej-plancha-lateral-dinamica', nombre: 'Plancha Lateral Dinámica (Cadera Arriba/Abajo)', grupoMuscular: 'core', equipo: 'corporal', seriesSugeridas: 3, repsSugeridas: '12', gifSlug: 'plank', illustrationUrl: './icons/ejercicios/ej-plancha-abdominal.jpg', notas: 'En apoyo lateral de antebrazo, descender la cadera suavemente rozando el piso y subir elevando oblicuos.', musculoActivo: 'Oblicuos y Glúteo Medio', orden: 102 }
+    { id: 'ej-plancha-lateral-dinamica', nombre: 'Plancha Lateral Dinámica (Cadera Arriba/Abajo)', grupoMuscular: 'core', equipo: 'corporal', seriesSugeridas: 3, repsSugeridas: '12', gifSlug: 'plank', illustrationUrl: './icons/ejercicios/ej-plancha-abdominal.jpg', notas: 'En apoyo lateral de antebrazo, descender la cadera suavemente rozando el piso y subir elevando oblicuos.', musculoActivo: 'Oblicuos y Glúteo Medio', orden: 102 },
+    { id: 'ej-vuelo-anterior-disco', nombre: 'Vuelo Anterior con Disco (Elevación Frontal)', grupoMuscular: 'hombros', equipo: 'disco', patronMovimiento: 'aislamiento_hombro', seriesSugeridas: 3, repsSugeridas: '12', gifSlug: 'lateral-raise', illustrationUrl: './icons/ejercicios/ej-vuelo-anterior-disco.jpg', notas: 'De pie con abdomen firme, sostener el disco con ambas manos y elevarlo al frente hasta la altura de los ojos sin balancear la espalda.', musculoActivo: 'Deltoides Anterior', orden: 75 }
   ];
 
   CATALOGO_EXTRA.forEach(item => {
@@ -1758,7 +1759,8 @@
     'ej-press-hombro-pie-manc': './icons/ejercicios/ej-press-hombro-manc.jpg',
     'ej-abs-con-disco': './icons/ejercicios/ej-ab-crunch-declinado.jpg',
     'ej-sentadilla-split-manc': './icons/ejercicios/ej-estocadas-bulgaras.jpg',
-    'ej-plancha-lateral-dinamica': './icons/ejercicios/ej-plancha-abdominal.jpg'
+    'ej-plancha-lateral-dinamica': './icons/ejercicios/ej-plancha-abdominal.jpg',
+    'ej-vuelo-anterior-disco': './icons/ejercicios/ej-vuelo-anterior-disco.jpg'
   };
 
   /**
@@ -4473,6 +4475,7 @@
       const tr = (state.entrenamientos || []).find(x => x.id === entId);
       const fecha = (tr && tr.fecha) || series[0].fecha || '';
       const ordenadas = series.slice().sort((a, b) => (a.numeroSerie || 0) - (b.numeroSerie || 0));
+      const ts = (tr && Number(tr.updatedAt)) || Math.max(0, ...ordenadas.map(s => Number(s.updatedAt) || 0));
       const mejor = ordenadas.reduce((a, s) => (
         Engine.compute1RM(s.pesoKg, s.reps) > Engine.compute1RM(a.pesoKg, a.reps) ? s : a
       ), ordenadas[0]);
@@ -4480,13 +4483,14 @@
       resultado.push({
         entrenamientoId: entId,
         fecha: fecha,
+        updatedAt: ts,
         series: ordenadas,
         mejorSerie: { pesoKg: mejor.pesoKg, reps: mejor.reps },
         volumenTotal: Engine.computeVolumenEntrenamiento(ordenadas, entId, state)
       });
     });
 
-    return resultado.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+    return resultado.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
   };
 
   /**
@@ -5775,6 +5779,161 @@
       mejorReps,
       est1RM: Math.round(est1RM),
       rpePromedio: rpes.length ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10 : null
+    };
+  };
+
+  /**
+   * Construye la ficha histórica integral de un ejercicio con métricas acumuladas,
+   * progresión entre la primera y la última sesión, 1RM estimado, PRs y detalle completo de series.
+   */
+  Engine.computeResumenEjercicioHistorico = function (state, ejercicioId) {
+    if (!state || !ejercicioId) return null;
+    const ej = [...(state.ejercicios || []), ...(Engine.CATALOGO_EJERCICIOS || [])]
+      .find(e => e && e.id === ejercicioId)
+      || { id: ejercicioId, nombre: ejercicioId, grupoMuscular: '', equipo: '' };
+    const media = Engine.resolveEjercicioMedia(ej);
+    const kvFormula = Array.isArray(state.kv) ? state.kv.find(k => k.id === 'formula1RM') : null;
+    const formula = (kvFormula && kvFormula.valor) || 'epley';
+
+    const historialDesc = Engine.getHistorialCompletoEjercicio(state, ejercicioId);
+    if (!historialDesc.length) return null;
+
+    const entById = new Map(((state.entrenamientos || []).filter(t => t && !t.deleted)).map(t => [t.id, t]));
+    const rutById = new Map(((state.rutinas || []).filter(r => r && !r.deleted)).map(r => [r.id, r]));
+
+    const historialAsc = historialDesc.slice().reverse();
+    let totalSeries = 0;
+    let totalReps = 0;
+    let volumenAcumulado = 0;
+    let mejorPeso = 0;
+    let mejorReps = 0;
+    let mejorFecha = '';
+    let mejor1RM = 0;
+    let mejor1RMFecha = '';
+    let runningBestPeso = 0;
+    let runningBest1RM = 0;
+    const allRpes = [];
+
+    const sesionesAsc = historialAsc.map(hItem => {
+      const tr = entById.get(hItem.entrenamientoId) || null;
+      const rt = tr && tr.rutinaId ? (rutById.get(tr.rutinaId) || null) : null;
+      const nombreClase = (tr && tr.nombre) || (rt && rt.nombre) || 'Sesión de entrenamiento';
+      const notaClase = (tr && tr.notas) ? String(tr.notas).trim() : '';
+
+      let sesBestPeso = 0;
+      let sesBestReps = 0;
+      let sesBest1RM = 0;
+      let sesReps = 0;
+      let sesVol = 0;
+      const sesRpes = [];
+
+      const seriesDet = (hItem.series || []).map((s, idx) => {
+        const p = Number(s.pesoKg) || 0;
+        const reps = Number(s.reps) || 0;
+        const mult = Engine.getMultiplicadorCarga(s, ej);
+        const vol = Engine.computeVolumenSerie(s, ej);
+        const rm = Engine.compute1RM(p, reps, formula);
+        sesVol += vol;
+        sesReps += reps;
+        totalReps += reps;
+        totalSeries += 1;
+        if (rm > sesBest1RM) sesBest1RM = rm;
+        if (p > sesBestPeso || (p === sesBestPeso && reps > sesBestReps)) {
+          sesBestPeso = p;
+          sesBestReps = reps;
+        }
+        if (s.rpe != null && Number(s.rpe) > 0) {
+          const rVal = Number(s.rpe);
+          sesRpes.push(rVal);
+          allRpes.push(rVal);
+        }
+        return {
+          numeroSerie: s.numeroSerie || idx + 1,
+          pesoKg: p,
+          multiplicadorCarga: mult,
+          reps,
+          rpe: s.rpe != null && Number(s.rpe) > 0 ? Number(s.rpe) : null,
+          tipo: s.tipo || 'efectiva',
+          volumen: Math.round(vol)
+        };
+      });
+
+      const sesVolRounded = Math.round(sesVol);
+      const ses1RMInt = Math.round(sesBest1RM);
+      volumenAcumulado += sesVol;
+
+      const esPRPeso = sesBestPeso > 0 && sesBestPeso > runningBestPeso;
+      const esPR1RM = ses1RMInt > 0 && ses1RMInt > runningBest1RM;
+      if (sesBestPeso > runningBestPeso) runningBestPeso = sesBestPeso;
+      if (ses1RMInt > runningBest1RM) runningBest1RM = ses1RMInt;
+
+      if (sesBestPeso > mejorPeso || (sesBestPeso === mejorPeso && sesBestReps > mejorReps)) {
+        mejorPeso = sesBestPeso;
+        mejorReps = sesBestReps;
+        mejorFecha = hItem.fecha || '';
+      }
+      if (ses1RMInt > mejor1RM) {
+        mejor1RM = ses1RMInt;
+        mejor1RMFecha = hItem.fecha || '';
+      }
+
+      return {
+        entrenamientoId: hItem.entrenamientoId,
+        fecha: hItem.fecha || '',
+        nombreClase,
+        notaClase,
+        totalSeries: seriesDet.length,
+        totalReps: sesReps,
+        volumen: sesVolRounded,
+        mejorPeso: sesBestPeso,
+        mejorReps: sesBestReps,
+        est1RM: ses1RMInt,
+        rpePromedio: sesRpes.length ? Math.round((sesRpes.reduce((a, b) => a + b, 0) / sesRpes.length) * 10) / 10 : null,
+        esPRPeso,
+        esPR1RM,
+        series: seriesDet
+      };
+    });
+
+    const primera = sesionesAsc[0];
+    const ultima = sesionesAsc[sesionesAsc.length - 1];
+    const deltaPesoKg = sesionesAsc.length >= 2 ? Math.round((ultima.mejorPeso - primera.mejorPeso) * 10) / 10 : 0;
+    const deltaPesoPct = (sesionesAsc.length >= 2 && primera.mejorPeso > 0)
+      ? Math.round(((ultima.mejorPeso - primera.mejorPeso) / primera.mejorPeso) * 1000) / 10
+      : null;
+    const delta1RM = sesionesAsc.length >= 2 ? Math.round((ultima.est1RM - primera.est1RM) * 10) / 10 : 0;
+
+    return {
+      ej,
+      media,
+      esMancuernaBilateral: Engine.esMancuernaBilateral(ej),
+      totalClases: sesionesAsc.length,
+      totalSeries,
+      totalReps,
+      volumenAcumulado: Math.round(volumenAcumulado),
+      mejorPeso,
+      mejorReps,
+      mejorFecha,
+      mejor1RM,
+      mejor1RMFecha,
+      ultimoPeso: ultima.mejorPeso,
+      ultimasReps: ultima.mejorReps,
+      ultimaFecha: ultima.fecha,
+      ultimoVolumen: ultima.volumen,
+      primerPeso: primera.mejorPeso,
+      primeraFecha: primera.fecha,
+      deltaPesoKg,
+      deltaPesoPct,
+      delta1RM,
+      rpePromedio: allRpes.length ? Math.round((allRpes.reduce((a, b) => a + b, 0) / allRpes.length) * 10) / 10 : null,
+      sesiones: sesionesAsc.slice().reverse(),
+      serieGrafico: sesionesAsc.slice(-10).map(s => ({
+        fecha: s.fecha,
+        mejorPeso: s.mejorPeso,
+        est1RM: s.est1RM,
+        volumen: s.volumen,
+        totalSeries: s.totalSeries
+      }))
     };
   };
 

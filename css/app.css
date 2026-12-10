@@ -4836,3 +4836,131 @@ html[data-theme="dark"] .seg-btn.active { background: color-mix(in srgb, var(--b
   opacity: 0.3;
   cursor: default;
 }
+
+/* v3.16.0 · Ficha completa de Histórico por ejercicio */
+.hist-ej-btn {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.hist-ej-btn:active {
+  transform: scale(0.99);
+}
+.hist-ej-btn .rutina-row-text {
+  min-width: 0;
+  flex: 1;
+}
+.hist-ej-foot {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-ej-link {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.det-ej-hdr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.det-ej-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.det-ej-kpi-grid .kpi {
+  padding: 8px 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+.det-ej-kpi-grid .kpi strong {
+  font-size: 14px;
+}
+.det-ej-kpi-grid .kpi span {
+  font-size: 10.5px;
+}
+.det-ej-chart-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.det-ej-sesiones-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.det-ej-sesion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.det-ej-ses-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.det-ej-ses-top strong {
+  font-size: 13px;
+}
+.det-ej-ses-meta {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 1px;
+}
+.det-ej-series-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.det-ej-serie-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.det-ej-serie-item span {
+  color: var(--text-dim);
+  min-width: 44px;
+}
+.det-ej-serie-item strong {
+  flex: 1;
+  font-weight: 650;
+}
+.det-ej-serie-item small {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.det-ej-ses-nota {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 5px;
+}
