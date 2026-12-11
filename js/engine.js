@@ -5410,10 +5410,24 @@
         ejerciciosDisponibles: [],
         ejercicioSeleccionadoId: null,
         serieEjercicio: [],
+        clasesVolumen: [],
+        resumenEjercicio: null,
+        resumenGlobalClases: null,
         volumenPorMusculo: [],
         correlacionSalud: null
       };
     }
+
+    const kvFormulaPerf = Array.isArray(state.kv) ? state.kv.find(k => k.id === 'formula1RM') : null;
+    const formulaPerf = (kvFormulaPerf && kvFormulaPerf.valor) || 'epley';
+    const round1 = n => Math.round((Number(n) || 0) * 10) / 10;
+    const classifyRpe = rpe => {
+      if (rpe == null || !Number.isFinite(Number(rpe)) || Number(rpe) <= 0) return 'sin_rpe';
+      if (Number(rpe) <= 6.5) return 'suave';
+      if (Number(rpe) <= 8.5) return 'optimo';
+      return 'limite';
+    };
+    const classifyTrend = d => (d > 0 ? 'up' : (d < 0 ? 'down' : 'flat'));
 
     const dias = options.dias == null ? 30 : Number(options.dias);
     const ahoraMs = Date.now();
@@ -5503,7 +5517,7 @@
       ? options.ejercicioId
       : (ejerciciosDisponibles[0] ? ejerciciosDisponibles[0].id : null);
 
-    // Serie cronológica del ejercicio seleccionado
+    // Serie cronológica del ejercicio seleccionado (con deltas y matiz RPE / repes)
     let serieEjercicio = [];
     if (ejercicioSeleccionadoId) {
       const porFecha = new Map();
@@ -5516,40 +5530,163 @@
       }
       const fechasOrdenadas = Array.from(porFecha.keys()).sort();
       let maxHistorico = 0;
-      serieEjercicio = fechasOrdenadas.map(fecha => {
+      const baseSerie = fechasOrdenadas.map(fecha => {
         const lista = porFecha.get(fecha);
-        let maxPeso = 0, mejorReps = 0, best1RM = 0, vol = 0;
+        let maxPeso = 0, mejorReps = 0, best1RM = 0, vol = 0, totalReps = 0;
         const rpes = [];
         for (const s of lista) {
           const p = Number(s.pesoKg) || 0;
           const rep = Number(s.reps) || 0;
-          const rm = Engine.compute1RM(p, rep);
+          const rm = Engine.compute1RM(p, rep, formulaPerf);
           vol += Engine.computeVolumenSerie(s, ejMap);
+          totalReps += rep;
           if (rm > best1RM) { best1RM = rm; }
           if (p > maxPeso || (p === maxPeso && rep > mejorReps)) { maxPeso = p; mejorReps = rep; }
           if (s.rpe != null && Number(s.rpe) > 0) rpes.push(Number(s.rpe));
         }
         const isPR = best1RM > maxHistorico && maxHistorico > 0;
         if (best1RM > maxHistorico) maxHistorico = best1RM;
+        const rpeProm = rpes.length ? round1(rpes.reduce((a, b) => a + b, 0) / rpes.length) : null;
         return {
           fecha,
           maxPeso,
           mejorReps,
+          totalReps,
+          repsPromedio: lista.length ? round1(totalReps / lista.length) : 0,
           est1RM: best1RM,
           volumen: Math.round(vol),
           totalSeries: lista.length,
           entrenamientoId: lista[0] ? lista[0].entrenamientoId : null,
-          rpePromedio: rpes.length ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10 : null,
+          rpePromedio: rpeProm,
+          rpeNivel: classifyRpe(rpeProm),
           isPR
+        };
+      });
+
+      serieEjercicio = baseSerie.map((pt, i) => {
+        if (i === 0) {
+          return {
+            ...pt,
+            deltaPesoKg: 0,
+            deltaPesoPct: null,
+            delta1RM: 0,
+            delta1RMPct: null,
+            deltaVolumenKg: 0,
+            deltaVolumenPct: null,
+            deltaReps: 0,
+            deltaTotalReps: 0,
+            deltaRpe: null,
+            tendenciaPeso: 'flat',
+            tendencia1RM: 'flat',
+            tendenciaVolumen: 'flat'
+          };
+        }
+        const prev = baseSerie[i - 1];
+        const dPeso = round1(pt.maxPeso - prev.maxPeso);
+        const dPesoPct = prev.maxPeso > 0 ? round1(((pt.maxPeso - prev.maxPeso) / prev.maxPeso) * 100) : null;
+        const d1RM = round1(pt.est1RM - prev.est1RM);
+        const d1RMPct = prev.est1RM > 0 ? round1(((pt.est1RM - prev.est1RM) / prev.est1RM) * 100) : null;
+        const dVol = Math.round(pt.volumen - prev.volumen);
+        const dVolPct = prev.volumen > 0 ? round1(((pt.volumen - prev.volumen) / prev.volumen) * 100) : null;
+        const dReps = pt.mejorReps - prev.mejorReps;
+        const dTotalReps = pt.totalReps - prev.totalReps;
+        const dRpe = (pt.rpePromedio != null && prev.rpePromedio != null)
+          ? round1(pt.rpePromedio - prev.rpePromedio)
+          : null;
+        return {
+          ...pt,
+          deltaPesoKg: dPeso,
+          deltaPesoPct: dPesoPct,
+          delta1RM: d1RM,
+          delta1RMPct: d1RMPct,
+          deltaVolumenKg: dVol,
+          deltaVolumenPct: dVolPct,
+          deltaReps: dReps,
+          deltaTotalReps: dTotalReps,
+          deltaRpe: dRpe,
+          tendenciaPeso: classifyTrend(dPeso),
+          tendencia1RM: classifyTrend(d1RM),
+          tendenciaVolumen: classifyTrend(dVol)
         };
       });
     }
 
-    // Volumen cronológico por clase para gráfico interactivo
+    let resumenEjercicio = null;
+    if (serieEjercicio.length > 0) {
+      const firstPt = serieEjercicio[0];
+      const lastPt = serieEjercicio[serieEjercicio.length - 1];
+      const dPesoTot = serieEjercicio.length >= 2 ? round1(lastPt.maxPeso - firstPt.maxPeso) : 0;
+      const dPesoTotPct = (serieEjercicio.length >= 2 && firstPt.maxPeso > 0)
+        ? round1(((lastPt.maxPeso - firstPt.maxPeso) / firstPt.maxPeso) * 100)
+        : null;
+      const d1RMTot = serieEjercicio.length >= 2 ? round1(lastPt.est1RM - firstPt.est1RM) : 0;
+      const d1RMTotPct = (serieEjercicio.length >= 2 && firstPt.est1RM > 0)
+        ? round1(((lastPt.est1RM - firstPt.est1RM) / firstPt.est1RM) * 100)
+        : null;
+      const dVolTot = serieEjercicio.length >= 2 ? Math.round(lastPt.volumen - firstPt.volumen) : 0;
+      const dVolTotPct = (serieEjercicio.length >= 2 && firstPt.volumen > 0)
+        ? round1(((lastPt.volumen - firstPt.volumen) / firstPt.volumen) * 100)
+        : null;
+      const dRepsTot = serieEjercicio.length >= 2 ? (lastPt.mejorReps - firstPt.mejorReps) : 0;
+      const dTotalRepsTot = serieEjercicio.length >= 2 ? (lastPt.totalReps - firstPt.totalReps) : 0;
+      const dRpeTot = (serieEjercicio.length >= 2 && firstPt.rpePromedio != null && lastPt.rpePromedio != null)
+        ? round1(lastPt.rpePromedio - firstPt.rpePromedio)
+        : null;
+      const rpesPts = serieEjercicio.map(p => p.rpePromedio).filter(v => v != null);
+      const rpePromedioPeriodo = rpesPts.length ? round1(rpesPts.reduce((a, b) => a + b, 0) / rpesPts.length) : null;
+      const repsPromedioPeriodo = round1(serieEjercicio.reduce((a, p) => a + p.mejorReps, 0) / serieEjercicio.length);
+
+      let lectura = 'Primera sesión en el período: sumá otra clase para medir tu tendencia.';
+      if (serieEjercicio.length >= 2) {
+        if (dPesoTot > 0 && dRpeTot != null && dRpeTot <= 0) {
+          lectura = `Crecimiento sólido: +${dPesoTot} kg manteniendo o bajando el RPE.`;
+        } else if (dPesoTot > 0 && dRpeTot != null && dRpeTot > 0) {
+          lectura = `Subiste +${dPesoTot} kg con mayor esfuerzo (RPE +${dRpeTot}): consolidá la carga.`;
+        } else if (dPesoTot > 0) {
+          lectura = `En crecimiento: +${dPesoTot} kg${dRepsTot !== 0 ? ` (${dRepsTot > 0 ? '+' : ''}${dRepsTot} repes)` : ''}.`;
+        } else if (dPesoTot === 0 && dRepsTot > 0) {
+          lectura = `Mismo peso con +${dRepsTot} repes: ganaste capacidad de trabajo.`;
+        } else if (dPesoTot === 0 && dRpeTot != null && dRpeTot < 0) {
+          lectura = `Mismo peso con menor esfuerzo (RPE ${dRpeTot}): estás más fuerte.`;
+        } else if (dPesoTot < 0 && dRepsTot > 0) {
+          lectura = `Bajó la carga (${dPesoTot} kg) pero subieron las repes (+${dRepsTot}): foco en volumen.`;
+        } else if (dPesoTot < 0 && dRpeTot != null && dRpeTot > 0) {
+          lectura = `Decrecimiento (${dPesoTot} kg) con RPE más alto (+${dRpeTot}): revisá descanso y fatiga.`;
+        } else if (dPesoTot < 0) {
+          lectura = `Decrecimiento de ${dPesoTot} kg respecto al inicio del período.`;
+        } else {
+          lectura = 'Rendimiento estable en este período.';
+        }
+      }
+
+      resumenEjercicio = {
+        sesiones: serieEjercicio.length,
+        primeraFecha: firstPt.fecha,
+        ultimaFecha: lastPt.fecha,
+        deltaPesoKg: dPesoTot,
+        deltaPesoPct: dPesoTotPct,
+        tendenciaPeso: classifyTrend(dPesoTot),
+        delta1RM: d1RMTot,
+        delta1RMPct: d1RMTotPct,
+        tendencia1RM: classifyTrend(d1RMTot),
+        deltaVolumenKg: dVolTot,
+        deltaVolumenPct: dVolTotPct,
+        tendenciaVolumen: classifyTrend(dVolTot),
+        deltaReps: dRepsTot,
+        deltaTotalReps: dTotalRepsTot,
+        deltaRpe: dRpeTot,
+        rpePromedioPeriodo,
+        repsPromedioPeriodo,
+        sesionesConRpe: rpesPts.length,
+        lectura
+      };
+    }
+
+    // Volumen cronológico por clase para gráfico interactivo (matizado con RPE / repes)
     const rutinasMapPerf = new Map(
       ((state.rutinas || []).filter(r => !r.deleted)).map(r => [r.id, r])
     );
-    const clasesVolumen = [];
+    const clasesVolumenBase = [];
     const srPorEntCur = new Map();
     srCur.forEach(s => {
       if (!s.entrenamientoId) return;
@@ -5565,14 +5702,54 @@
       const vol = Math.round(lista.reduce((acc, s) => acc + Engine.computeVolumenSerie(s, ejMap), 0));
       const rt = t.rutinaId ? rutinasMapPerf.get(t.rutinaId) : null;
       const ejIds = new Set(lista.map(s => s.ejercicioId));
-      clasesVolumen.push({
+      const listaEf = lista.filter(s => s.tipo !== 'calentamiento');
+      const srcRep = listaEf.length ? listaEf : lista;
+      const totalRepsCl = srcRep.reduce((acc, s) => acc + (Number(s.reps) || 0), 0);
+      const rpesCl = srcRep.map(s => Number(s.rpe)).filter(v => Number.isFinite(v) && v > 0 && v <= 10);
+      const rpeCl = rpesCl.length ? round1(rpesCl.reduce((a, b) => a + b, 0) / rpesCl.length) : null;
+      clasesVolumenBase.push({
         id: t.id,
         fecha: t.fecha || hoyISO,
         nombre: t.nombre || (rt ? rt.nombre : 'Entrenamiento libre'),
         volumen: vol,
         totalSeries: lista.length,
+        totalReps: totalRepsCl,
+        repsPromedio: srcRep.length ? round1(totalRepsCl / srcRep.length) : 0,
+        rpePromedio: rpeCl,
+        rpeNivel: classifyRpe(rpeCl),
         ejerciciosCount: ejIds.size
       });
+    }
+    const clasesVolumen = clasesVolumenBase.map((c, i) => {
+      if (i === 0) {
+        return { ...c, deltaVolumenKg: 0, deltaVolumenPct: null, tendencia: 'flat' };
+      }
+      const prev = clasesVolumenBase[i - 1];
+      const dVol = Math.round(c.volumen - prev.volumen);
+      const dVolPct = prev.volumen > 0 ? round1(((c.volumen - prev.volumen) / prev.volumen) * 100) : null;
+      return { ...c, deltaVolumenKg: dVol, deltaVolumenPct: dVolPct, tendencia: classifyTrend(dVol) };
+    });
+
+    let resumenGlobalClases = null;
+    if (clasesVolumen.length > 0) {
+      const primCl = clasesVolumen[0];
+      const ultCl = clasesVolumen[clasesVolumen.length - 1];
+      const dVolCl = clasesVolumen.length >= 2 ? Math.round(ultCl.volumen - primCl.volumen) : 0;
+      const dVolClPct = (clasesVolumen.length >= 2 && primCl.volumen > 0)
+        ? round1(((ultCl.volumen - primCl.volumen) / primCl.volumen) * 100)
+        : null;
+      const rpesClases = clasesVolumen.map(c => c.rpePromedio).filter(v => v != null);
+      resumenGlobalClases = {
+        clases: clasesVolumen.length,
+        primerVol: primCl.volumen,
+        ultimoVol: ultCl.volumen,
+        deltaVolKg: dVolCl,
+        deltaVolPct: dVolClPct,
+        tendencia: classifyTrend(dVolCl),
+        rpePromedioClases: rpesClases.length ? round1(rpesClases.reduce((a, b) => a + b, 0) / rpesClases.length) : null,
+        repsPromedioClases: Math.round(clasesVolumen.reduce((a, c) => a + c.totalReps, 0) / clasesVolumen.length),
+        sesionesConRpe: rpesClases.length
+      };
     }
 
     // Volumen por grupo muscular en el período seleccionado
@@ -5640,6 +5817,8 @@
       ejercicioSeleccionadoId,
       serieEjercicio,
       clasesVolumen,
+      resumenEjercicio,
+      resumenGlobalClases,
       volumenPorMusculo,
       correlacionSalud
     };

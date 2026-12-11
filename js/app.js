@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.16.0';
+  const APP_VERSION = '3.17.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -59,6 +59,7 @@
   let evolucionEjercicioId = null;
   let evolucionPeriodoDias = 30;
   let evolucionMetric = '1rm'; // '1rm' | 'peso' | 'volumen'
+  let evolucionMatiz = 'rpe'; // 'rpe' | 'reps'
   let evolucionEjFiltro = '';
   let rutinasSubTab = 'rutinas'; // 'rutinas' | 'catalogo'
   let showPhotoOptions = false;
@@ -1935,85 +1936,223 @@
     const pts = perf.serieEjercicio || [];
     const ejSelected = perf.ejerciciosDisponibles.find(e => e.id === perf.ejercicioSeleccionadoId);
     const metricKey = ['1rm', 'peso', 'volumen'].includes(evolucionMetric) ? evolucionMetric : '1rm';
+    const matizKey = evolucionMatiz === 'reps' ? 'reps' : 'rpe';
     const metricLabel = metricKey === 'peso' ? 'Peso máx. (kg)' : (metricKey === 'volumen' ? 'Volumen por sesión (kg)' : 'Curva de fuerza (1RM est.)');
     const getMetricVal = p => metricKey === 'peso' ? (Number(p.maxPeso) || 0) : (metricKey === 'volumen' ? (Number(p.volumen) || 0) : (Number(p.est1RM) || 0));
 
-    let svgChart = '';
-    if (pts.length > 0) {
-      const w = 320, ht = 140, pL = 32, pR = 14, pT = 18, pB = 22;
-      const pw = w - pL - pR, ph = ht - pT - pB;
-      const vals = pts.map(getMetricVal);
-      const minRm = Math.max(0, Math.min(...vals) - (metricKey === 'volumen' ? 50 : 5));
-      const maxRm = Math.max(minRm + 10, Math.max(...vals) + (metricKey === 'volumen' ? 50 : 5));
-      const gx = i => pts.length === 1 ? pL + pw / 2 : pL + (i / (pts.length - 1)) * pw;
-      const gy = v => pT + ph - ((v - minRm) / Math.max(1, maxRm - minRm)) * ph;
-      const poly = pts.map((p, i) => `${gx(i).toFixed(1)},${gy(getMetricVal(p)).toFixed(1)}`).join(' ');
-      svgChart = `
-        <svg viewBox="0 0 ${w} ${ht}" class="perf-svg" role="img" aria-label="${h(metricLabel)}">
-          <line x1="${pL}" y1="${pT}" x2="${pL}" y2="${ht - pB}" stroke="var(--border-subtle)" stroke-width="1"/>
-          <line x1="${pL}" y1="${ht - pB}" x2="${w - pR}" y2="${ht - pB}" stroke="var(--border-subtle)" stroke-width="1"/>
-          <text x="2" y="${pT + 6}" font-size="9" fill="var(--text-dim)">${Math.round(maxRm)}</text>
-          <text x="2" y="${ht - pB}" font-size="9" fill="var(--text-dim)">${Math.round(minRm)}</text>
-          <polyline fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />
-          ${pts.map((p, i) => {
-            const v = getMetricVal(p);
+    const fmtCorto = n => {
+      const v = Math.round((Number(n) || 0) * 10) / 10;
+      if (Math.abs(v) >= 1000) {
+        return `${(v / 1000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}k`;
+      }
+      return String(v);
+    };
+    const fmtDateTick = iso => {
+      const p = String(iso || '').split('-');
+      return p.length === 3 ? `${p[2]}/${p[1]}` : String(iso || '').slice(5);
+    };
+    const renderTrendBadge = (deltaVal, deltaPct, suffix = 'kg') => {
+      if (deltaVal == null) return '';
+      const cls = deltaVal > 0 ? 'up' : (deltaVal < 0 ? 'down' : 'flat');
+      const arrow = deltaVal > 0 ? '▲' : (deltaVal < 0 ? '▼' : '=');
+      const valTxt = deltaVal === 0
+        ? 'Estable'
+        : `${deltaVal > 0 ? '+' : ''}${fmtCorto(deltaVal)} ${suffix}${deltaPct != null ? ` (${deltaPct > 0 ? '+' : ''}${deltaPct}%)` : ''}`;
+      return `<span class="perf-trend-badge ${cls}">${arrow} ${h(valTxt)}</span>`;
+    };
+
+    const renderEvolucionDualChartSVG = ({ points, getKg, getMatizVal, getRpeNivel, matizMode, ariaLabel, tapAction, buildTapAttrs }) => {
+      if (!points || points.length === 0) return '';
+      const w = 320;
+      const ht = 172;
+      const pL = 32;
+      const pR = 30;
+      const pT = 22;
+      const pB = 24;
+      const pw = w - pL - pR;
+      const ph = ht - pT - pB;
+
+      const kgVals = points.map(p => Number(getKg(p)) || 0);
+      const rawMinKg = Math.min(...kgVals);
+      const rawMaxKg = Math.max(...kgVals);
+      const padKg = Math.max(2, Math.round((rawMaxKg - rawMinKg) * 0.18) || (rawMaxKg >= 200 ? 30 : 4));
+      const minKg = Math.max(0, rawMinKg - padKg);
+      const maxKg = Math.max(minKg + 5, rawMaxKg + padKg);
+
+      const gx = i => points.length === 1 ? pL + pw / 2 : pL + (i / (points.length - 1)) * pw;
+      const gyKg = v => pT + ph - ((v - minKg) / Math.max(1, maxKg - minKg)) * ph;
+
+      // Eje secundario (Matiz: RPE o Repeticiones)
+      const secVals = points.map(getMatizVal);
+      const validSec = secVals.filter(v => v != null && Number.isFinite(Number(v)) && Number(v) > 0).map(Number);
+      let secMin = 0;
+      let secMax = 10;
+      if (matizMode === 'rpe') {
+        secMin = validSec.length ? Math.max(1, Math.floor(Math.min(...validSec) - 1)) : 5;
+        if (secMin > 7) secMin = 6;
+        secMax = 10;
+      } else {
+        const mxR = validSec.length ? Math.max(...validSec) : 12;
+        secMin = 0;
+        secMax = Math.max(5, Math.ceil(mxR * 1.2));
+      }
+      const gySec = v => pT + ph - ((Number(v) - secMin) / Math.max(1, secMax - secMin)) * ph;
+
+      // Segmentos de línea principal coloreados por crecimiento (verde) vs decrecimiento (rosa)
+      const segsHtml = [];
+      for (let i = 1; i < points.length; i++) {
+        const vPrev = kgVals[i - 1];
+        const vCur = kgVals[i];
+        const strokeCol = vCur > vPrev
+          ? 'var(--accent-emerald)'
+          : (vCur < vPrev ? 'var(--accent-rose)' : 'var(--accent)');
+        segsHtml.push(
+          `<line class="perf-seg-line" data-trend="${vCur > vPrev ? 'up' : (vCur < vPrev ? 'down' : 'flat')}" x1="${gx(i - 1).toFixed(1)}" y1="${gyKg(vPrev).toFixed(1)}" x2="${gx(i).toFixed(1)}" y2="${gyKg(vCur).toFixed(1)}" stroke="${strokeCol}" stroke-width="2.6" stroke-linecap="round" pointer-events="none" />`
+        );
+      }
+
+      // Área sutil bajo la curva de kg
+      const areaPts = points.length >= 2
+        ? `${gx(0).toFixed(1)},${(ht - pB).toFixed(1)} ` +
+          points.map((p, i) => `${gx(i).toFixed(1)},${gyKg(kgVals[i]).toFixed(1)}`).join(' ') +
+          ` ${gx(points.length - 1).toFixed(1)},${(ht - pB).toFixed(1)}`
+        : '';
+
+      // Capa secundaria matiz
+      let secOverlayHtml = '';
+      if (matizMode === 'reps' && validSec.length > 0) {
+        const barW = Math.max(6, Math.min(16, Math.round(pw / Math.max(points.length * 1.9, 6))));
+        const secBarBaseY = ht - pB;
+        const bars = points.map((p, i) => {
+          const sv = secVals[i];
+          if (sv == null || sv <= 0) return '';
+          const yTop = gySec(sv);
+          const barH = Math.max(3, secBarBaseY - yTop);
+          return `<rect x="${(gx(i) - barW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW}" height="${barH.toFixed(1)}" rx="2.5" fill="#38BDF8" fill-opacity="0.18" pointer-events="none" />`;
+        }).join('');
+        const secPts = points.map((p, i) => secVals[i] > 0 ? `${gx(i).toFixed(1)},${gySec(secVals[i]).toFixed(1)}` : null).filter(Boolean).join(' ');
+        secOverlayHtml = `
+          ${bars}
+          ${points.filter((_, i) => secVals[i] > 0).length >= 2 ? `<polyline fill="none" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="3 2.5" stroke-linecap="round" points="${secPts}" pointer-events="none" />` : ''}
+        `;
+      } else if (matizMode === 'rpe' && validSec.length >= 2) {
+        const secPts = points.map((p, i) => secVals[i] != null && secVals[i] > 0 ? `${gx(i).toFixed(1)},${gySec(secVals[i]).toFixed(1)}` : null).filter(Boolean).join(' ');
+        secOverlayHtml = `
+          <polyline fill="none" stroke="#F59E0B" stroke-width="1.6" stroke-dasharray="3 2.5" stroke-linecap="round" points="${secPts}" pointer-events="none" />
+        `;
+      }
+
+      const rpeColorMap = {
+        suave: 'var(--accent-emerald)',
+        optimo: '#F59E0B',
+        limite: 'var(--accent-rose)',
+        sin_rpe: 'var(--accent)'
+      };
+
+      const n = points.length;
+      const showKgLabel = i => n <= 6 || i === 0 || i === n - 1 || i % 2 === 0 || points[i].isPR;
+      const showTick = i => n <= 5 || i === 0 || i === n - 1 || i === Math.floor((n - 1) / 2);
+
+      return `
+        <svg viewBox="0 0 ${w} ${ht}" class="perf-svg perf-svg-dual" role="img" aria-label="${h(ariaLabel)}">
+          <line x1="${pL}" y1="${pT}" x2="${w - pR}" y2="${pT}" stroke="var(--border-subtle)" stroke-opacity="0.45" stroke-dasharray="2 3" pointer-events="none" />
+          <line x1="${pL}" y1="${(pT + ph / 2).toFixed(1)}" x2="${w - pR}" y2="${(pT + ph / 2).toFixed(1)}" stroke="var(--border-subtle)" stroke-opacity="0.35" stroke-dasharray="2 3" pointer-events="none" />
+          <line x1="${pL}" y1="${pT}" x2="${pL}" y2="${ht - pB}" stroke="var(--border-subtle)" stroke-width="1" pointer-events="none" />
+          <line x1="${pL}" y1="${ht - pB}" x2="${w - pR}" y2="${ht - pB}" stroke="var(--border-subtle)" stroke-width="1" pointer-events="none" />
+
+          <text x="${pL - 4}" y="${pT + 4}" font-size="8.5" text-anchor="end" fill="var(--text-dim)" pointer-events="none">${h(fmtCorto(maxKg))}</text>
+          <text x="${pL - 4}" y="${ht - pB}" font-size="8.5" text-anchor="end" fill="var(--text-dim)" pointer-events="none">${h(fmtCorto(minKg))}</text>
+
+          ${validSec.length > 0 ? `
+            <text x="${w - pR + 4}" y="${pT + 4}" font-size="8" fill="${matizMode === 'rpe' ? '#F59E0B' : '#38BDF8'}" pointer-events="none">${matizMode === 'rpe' ? `RPE ${secMax}` : `${secMax}r`}</text>
+            <text x="${w - pR + 4}" y="${ht - pB}" font-size="8" fill="${matizMode === 'rpe' ? '#F59E0B' : '#38BDF8'}" pointer-events="none">${matizMode === 'rpe' ? secMin : '0'}</text>
+          ` : ''}
+
+          ${areaPts ? `<polygon points="${areaPts}" fill="var(--accent)" fill-opacity="0.06" pointer-events="none" />` : ''}
+          ${secOverlayHtml}
+          ${segsHtml.join('')}
+
+          ${points.map((p, i) => showTick(i) ? `<text x="${gx(i).toFixed(1)}" y="${ht - 5}" font-size="8" text-anchor="middle" fill="var(--text-dim)" pointer-events="none">${h(fmtDateTick(p.fecha))}</text>` : '').join('')}
+
+          ${points.map((p, i) => {
+            const vKg = kgVals[i];
             const cx = gx(i).toFixed(1);
-            const cy = gy(v).toFixed(1);
+            const cy = gyKg(vKg).toFixed(1);
+            const sv = secVals[i];
+            const cySec = (sv != null && sv > 0) ? gySec(sv).toFixed(1) : null;
+            const prevKg = i > 0 ? kgVals[i - 1] : vKg;
+            const dotCol = matizMode === 'rpe'
+              ? (rpeColorMap[getRpeNivel(p)] || 'var(--accent)')
+              : (i === 0 ? 'var(--accent)' : (vKg > prevKg ? 'var(--accent-emerald)' : (vKg < prevKg ? 'var(--accent-rose)' : 'var(--accent)')));
+            const kgLblY = Math.max(10, gyKg(vKg) - 7);
+            let secLblY = cySec ? Math.min(ht - pB - 3, Math.max(pT + 8, Number(cySec) - 6)) : 0;
+            if (cySec && Math.abs(secLblY - kgLblY) < 12) {
+              secLblY = Math.min(ht - pB - 3, Number(cySec) + 12);
+            }
             return `
-              <g class="perf-pt-btn" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(perf.ejercicioSeleccionadoId)}" data-fecha="${h(p.fecha)}">
-                <circle cx="${cx}" cy="${cy}" r="13" fill="transparent" />
-                <circle cx="${cx}" cy="${cy}" r="${p.isPR ? 4.4 : 3.2}" fill="${p.isPR ? 'var(--accent-emerald)' : 'var(--accent)'}" />
-                <text x="${cx}" y="${(gy(v) - 7).toFixed(1)}" font-size="8.5" text-anchor="middle" fill="var(--text-main)">${Math.round(v)}</text>
+              ${cySec ? `<circle cx="${cx}" cy="${cySec}" r="2.3" fill="${matizMode === 'rpe' ? '#F59E0B' : '#38BDF8'}" pointer-events="none" />` : ''}
+              ${cySec && showKgLabel(i) ? `<text x="${cx}" y="${secLblY.toFixed(1)}" font-size="7.5" text-anchor="middle" fill="${matizMode === 'rpe' ? '#F59E0B' : '#38BDF8'}" pointer-events="none">${matizMode === 'rpe' ? sv : `${sv}r`}</text>` : ''}
+              <g class="perf-pt-btn" data-action="${tapAction}" ${buildTapAttrs(p)} style="cursor: pointer;">
+                <circle cx="${cx}" cy="${cy}" r="14" fill="rgba(0,0,0,0.001)" />
+                <circle cx="${cx}" cy="${cy}" r="${p.isPR ? 4.6 : 3.5}" fill="${dotCol}" stroke="${p.isPR ? 'var(--bg-card)' : 'none'}" stroke-width="${p.isPR ? 1.4 : 0}" />
+                ${showKgLabel(i) ? `<text x="${cx}" y="${kgLblY.toFixed(1)}" font-size="8.5" font-weight="700" text-anchor="middle" fill="var(--text-main)" pointer-events="none">${h(fmtCorto(vKg))}</text>` : ''}
               </g>
             `;
           }).join('')}
-          <text x="${pL}" y="${ht - 5}" font-size="8.5" fill="var(--text-dim)">${h(pts[0].fecha.slice(5))}</text>
-          ${pts.length > 1 ? `<text x="${w - pR}" y="${ht - 5}" font-size="8.5" text-anchor="end" fill="var(--text-dim)">${h(pts[pts.length - 1].fecha.slice(5))}</text>` : ''}
         </svg>
       `;
-    }
+    };
 
-    const kgCortoPerf = n => {
-      const v = Math.round(Number(n) || 0);
-      return v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}k` : `${v}`;
-    };
-    const renderClasesFallback = lista => {
-      const slice = (lista || []).slice(-10);
-      if (!slice.length) return '';
-      const maxVol = Math.max(1, ...slice.map(c => Number(c.volumen) || 0));
-      return `
-        <div class="card card-flat chart-card">
-          <div class="row-between">
-            <span class="section-title">Total kg por clase</span>
-            <span class="section-meta">Tocá una barra para ver</span>
-          </div>
-          <div class="vol-bar-chart">
-            ${slice.map(c => {
-              const vol = Math.round(Number(c.volumen) || 0);
-              const pct = Math.max(10, Math.round((vol / maxVol) * 100));
-              const fP = String(c.fecha || '').split('-');
-              const ddmm = fP.length === 3 ? `${fP[2]}/${fP[1]}` : '';
-              return `
-                <button type="button" class="vol-bar-col" data-action="open-detalle-clase" data-entrenamiento-id="${h(c.id)}">
-                  <span class="vol-bar-val">${h(kgCortoPerf(vol))}</span>
-                  <span class="vol-bar-track-v"><i class="vol-bar-fill-v" style="height: ${pct}%;"></i></span>
-                  <span class="vol-bar-lbl">${h(ddmm)}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    };
+    const ptsSlice = pts.slice(-12);
+    const svgChart = renderEvolucionDualChartSVG({
+      points: ptsSlice,
+      getKg: getMetricVal,
+      getMatizVal: p => matizKey === 'rpe' ? p.rpePromedio : (metricKey === 'volumen' ? p.totalReps : p.mejorReps),
+      getRpeNivel: p => p.rpeNivel || 'sin_rpe',
+      matizMode: matizKey,
+      ariaLabel: `${metricLabel} matizado por ${matizKey === 'rpe' ? 'RPE' : 'repeticiones'}`,
+      tapAction: 'open-detalle-ej-sesion',
+      buildTapAttrs: p => `data-ejercicio-id="${h(perf.ejercicioSeleccionadoId)}" data-fecha="${h(p.fecha)}"`
+    });
+
+    const clasesSlice = (perf.clasesVolumen || []).slice(-12);
+    const svgClasesDual = renderEvolucionDualChartSVG({
+      points: clasesSlice,
+      getKg: c => Number(c.volumen) || 0,
+      getMatizVal: c => matizKey === 'rpe' ? c.rpePromedio : c.totalReps,
+      getRpeNivel: c => c.rpeNivel || 'sin_rpe',
+      matizMode: matizKey,
+      ariaLabel: `Kg levantados por clase matizado por ${matizKey === 'rpe' ? 'RPE' : 'repeticiones'}`,
+      tapAction: 'open-detalle-clase',
+      buildTapAttrs: c => `data-entrenamiento-id="${h(c.id)}"`
+    });
+
+    const resEj = perf.resumenEjercicio;
+    const resGlob = perf.resumenGlobalClases;
+    const ejDeltaVal = resEj
+      ? (metricKey === 'peso' ? resEj.deltaPesoKg : (metricKey === 'volumen' ? resEj.deltaVolumenKg : resEj.delta1RM))
+      : null;
+    const ejDeltaPct = resEj
+      ? (metricKey === 'peso' ? resEj.deltaPesoPct : (metricKey === 'volumen' ? resEj.deltaVolumenPct : resEj.delta1RMPct))
+      : null;
+    const getPtDelta = p => metricKey === 'peso' ? p.deltaPesoKg : (metricKey === 'volumen' ? p.deltaVolumenKg : p.delta1RM);
 
     return `
       <div class="perf-dashboard">
         <div class="row-between">
-          <span class="section-title">Performance</span>
+          <span class="section-title">Análisis evolutivo</span>
           <div class="date-picker-row">
             ${[[30, '30 d'], [90, '90 d'], [0, 'Todo']].map(([dVal, dLbl]) => `
               <button type="button" class="chip chip-filter ${Number(evolucionPeriodoDias) === dVal ? 'active' : ''}" data-action="set-evolucion-periodo" data-dias="${dVal}">${dLbl}</button>
             `).join('')}
+          </div>
+        </div>
+
+        <div class="perf-matiz-bar">
+          <span class="perf-matiz-lbl">Matiz de esfuerzo:</span>
+          <div class="seg seg-sm perf-matiz-seg">
+            <button type="button" class="seg-btn ${matizKey === 'rpe' ? 'active' : ''}" data-action="set-evolucion-matiz" data-matiz="rpe">Por RPE</button>
+            <button type="button" class="seg-btn ${matizKey === 'reps' ? 'active' : ''}" data-action="set-evolucion-matiz" data-matiz="reps">Por repes</button>
           </div>
         </div>
 
@@ -2040,14 +2179,37 @@
           </div>
         </div>
 
-        ${perf.clasesVolumen && perf.clasesVolumen.length > 0
-          ? (renderClasesChartFn ? renderClasesChartFn(perf.clasesVolumen, 'Total kg por clase') : renderClasesFallback(perf.clasesVolumen))
-          : ''}
+        ${clasesSlice.length > 0 ? `
+          <div class="card card-flat chart-card" style="gap: 8px;">
+            <div class="row-between" style="gap: 6px; flex-wrap: wrap;">
+              <div>
+                <span class="section-title">Kg levantados por clase</span>
+                <small style="display: block; font-size: 11px; color: var(--text-dim);">Crecimiento o decrecimiento · ${matizKey === 'rpe' ? 'matiz RPE' : 'matiz repes'}</small>
+              </div>
+              ${resGlob && resGlob.clases >= 2 ? renderTrendBadge(resGlob.deltaVolKg, resGlob.deltaVolPct, 'kg') : ''}
+            </div>
+            ${svgClasesDual}
+            <div class="perf-legend">
+              <span><i class="lg-dot lg-up"></i> Sube kg</span>
+              <span><i class="lg-dot lg-down"></i> Baja kg</span>
+              ${matizKey === 'rpe'
+                ? `<span><i class="lg-dash lg-rpe"></i> RPE medio${resGlob && !resGlob.sesionesConRpe ? ' (sin RPE)' : ''}</span>`
+                : `<span><i class="lg-dash lg-reps"></i> Repes totales</span>`}
+            </div>
+            <small style="font-size: 11px; color: var(--text-dim); text-align: center;">Tocá cualquier punto para ver el detalle de la clase</small>
+          </div>
+        ` : ''}
 
         <div class="card card-flat" style="gap: 10px;">
-          <div class="row-between">
-            <span class="section-title">${h(metricLabel)}</span>
-            ${ejSelected ? `<span class="section-meta">PR ${Math.round(ejSelected.pr1RM)} kg</span>` : ''}
+          <div class="row-between" style="gap: 6px; flex-wrap: wrap;">
+            <div style="min-width: 0;">
+              <span class="section-title">${h(metricLabel)}</span>
+              ${ejSelected ? `<span class="section-meta" style="margin-left: 6px;">PR ${Math.round(ejSelected.pr1RM)} kg</span>` : ''}
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              ${resEj && resEj.sesiones >= 2 ? renderTrendBadge(ejDeltaVal, ejDeltaPct, 'kg') : ''}
+              ${perf.ejercicioSeleccionadoId ? `<button type="button" class="btn-link" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(perf.ejercicioSeleccionadoId)}" style="font-size: 12px; padding: 0;">Ver ficha</button>` : ''}
+            </div>
           </div>
           ${perf.ejerciciosDisponibles.length === 0 ? `
             <p class="empty-hint">Todavía no hay series registradas en este período.</p>
@@ -2066,16 +2228,34 @@
                 <button type="button" class="seg-btn ${metricKey === 'peso' ? 'active' : ''}" data-action="set-evolucion-metric" data-metric="peso">Peso máx.</button>
                 <button type="button" class="seg-btn ${metricKey === 'volumen' ? 'active' : ''}" data-action="set-evolucion-metric" data-metric="volumen">Volumen</button>
               </div>
+              ${resEj && resEj.lectura ? `<p class="perf-insight-box">${h(resEj.lectura)}</p>` : ''}
               ${pts.length > 0 ? `
                 ${svgChart}
+                <div class="perf-legend">
+                  <span><i class="lg-dot lg-up"></i> Sube</span>
+                  <span><i class="lg-dot lg-down"></i> Baja</span>
+                  ${matizKey === 'rpe'
+                    ? `<span><i class="lg-dash lg-rpe"></i> RPE${resEj && !resEj.sesionesConRpe ? ' (sin RPE)' : ''}</span>`
+                    : `<span><i class="lg-dash lg-reps"></i> ${metricKey === 'volumen' ? 'Repes totales' : 'Mejor repes'}</span>`}
+                </div>
                 <small style="font-size: 11px; color: var(--text-dim); text-align: center;">Tocá un punto o sesión para ver sus series exactas</small>
                 <div class="perf-history-mini">
-                  ${pts.slice(-6).reverse().map(p => `
-                    <button type="button" class="perf-mini-row perf-mini-btn" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(perf.ejercicioSeleccionadoId)}" data-fecha="${h(p.fecha)}">
-                      <span>${h(p.fecha.split('-').reverse().join('/'))}${p.isPR ? ' · <strong>PR</strong>' : ''}</span>
-                      <span>${p.maxPeso} kg × ${p.mejorReps}${p.rpePromedio ? ` · RPE ${p.rpePromedio}` : ''} → <strong>${Math.round(getMetricVal(p))} kg</strong></span>
-                    </button>
-                  `).join('')}
+                  ${pts.slice(-6).reverse().map(p => {
+                    const pDelta = getPtDelta(p);
+                    const deltaCls = pDelta > 0 ? 'up' : (pDelta < 0 ? 'down' : 'flat');
+                    const deltaStr = pDelta === 0 ? '=' : `${pDelta > 0 ? '▲ +' : '▼ '}${fmtCorto(pDelta)}`;
+                    return `
+                      <button type="button" class="perf-mini-row perf-mini-btn" data-action="open-detalle-ej-sesion" data-ejercicio-id="${h(perf.ejercicioSeleccionadoId)}" data-fecha="${h(p.fecha)}">
+                        <span>${h(p.fecha.split('-').reverse().join('/'))}${p.isPR ? ' · <strong>PR</strong>' : ''}</span>
+                        <span class="perf-mini-right">
+                          <span>${p.maxPeso} kg × ${p.mejorReps}</span>
+                          ${p.rpePromedio ? `<span class="perf-rpe-pill ${h(p.rpeNivel || 'optimo')}">RPE ${p.rpePromedio}</span>` : ''}
+                          <span class="perf-delta-chip ${deltaCls}">${h(deltaStr)}</span>
+                          <strong>${Math.round(getMetricVal(p))} kg</strong>
+                        </span>
+                      </button>
+                    `;
+                  }).join('')}
                 </div>
               ` : `<p class="empty-hint">Sin registros de este ejercicio en el período elegido.</p>`}
             `}
@@ -6539,6 +6719,14 @@
       const m = el.getAttribute('data-metric');
       if (['1rm', 'peso', 'volumen'].includes(m)) {
         evolucionMetric = m;
+        render();
+      }
+    },
+
+    'set-evolucion-matiz': el => {
+      const mz = el.getAttribute('data-matiz');
+      if (mz === 'rpe' || mz === 'reps') {
+        evolucionMatiz = mz;
         render();
       }
     },
