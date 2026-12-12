@@ -80,6 +80,9 @@
 
   --card-shadow: none;
   --overlay: rgba(0, 0, 0, 0.62);
+  --heatmap-active: #F97316;
+  --heatmap-rest: rgba(255, 255, 255, 0.14);
+  --heatmap-future: rgba(255, 255, 255, 0.06);
 }
 
 [data-theme="light"] {
@@ -113,6 +116,9 @@
 
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.04);
   --overlay: rgba(20, 20, 24, 0.42);
+  --heatmap-active: #F97316;
+  --heatmap-rest: rgba(15, 23, 42, 0.13);
+  --heatmap-future: rgba(15, 23, 42, 0.05);
 }
 
 *, *::before, *::after {
@@ -5371,3 +5377,94 @@ html[data-theme="dark"] .seg-btn.active { background: color-mix(in srgb, var(--b
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+
+/* v3.20.0 · Scroll fluido sin franja muerta abajo + estabilidad GPU + Mapa anual de asistencia por puntos */
+.layout-phone-shell.docente-no-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.docente-main-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 14px;
+}
+.docente-main-scroll::-webkit-scrollbar {
+  display: none;
+}
+.docente-main-scroll .docente-subtabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+.docente-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.docente-workspace .card,
+.docente-workspace .docente-alumno-head,
+.docente-workspace .docente-kpi-item,
+.docente-workspace .docente-obs-banner {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.docente-heatmap-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.docente-heatmap-year {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.docente-heatmap-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.docente-heatmap-head strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-main);
+  letter-spacing: -0.02em;
+}
+.docente-heatmap-head span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.docente-heatmap-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.docente-heatmap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.docente-heatmap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hm-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.hm-dot.hm-active { background: var(--heatmap-active); }
+.hm-dot.hm-rest { background: var(--heatmap-rest); }

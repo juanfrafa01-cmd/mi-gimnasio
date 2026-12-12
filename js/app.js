@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.19.0';
+  const APP_VERSION = '3.20.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -2929,7 +2929,7 @@
                         <small>${String(rTarget).includes('×') ? h(String(rTarget)) : `${sTarget} × ${h(String(rTarget))}`}${pTarget > 0 ? ` · ${pTarget} kg` : ''}${rpeTarget ? ` · RPE ${rpeTarget}` : ''}</small>
                         ${esFuerza ? (ultSes ? `
                           <small class="docente-ej-ref">Ant (${h(fmtDM(ultSes.fecha))}): <strong>${ultSes.mejorPeso} kg × ${ultSes.mejorReps}</strong>${ultSes.rpePromedio != null ? ` · RPE ${ultSes.rpePromedio}` : ''}</small>
-                        ` : `<small class="docente-ej-ref muted">Sin historial previo</small>`) : ''}
+                        ` : (seriesHoy.length === 0 ? `<small class="docente-ej-ref muted">Sin historial previo</small>` : '')) : ''}
                         ${item.notas ? `<small class="docente-ej-nota">Nota: ${h(item.notas)}</small>` : ''}
                         ${ultSerie ? `
                           <span class="docente-done-tag">Hoy: ${seriesHoy.length} × ${ultSerie.pesoKg} kg × ${ultSerie.reps}${ultSerie.rpe ? ` · RPE ${ultSerie.rpe}` : ''}</span>
@@ -3003,14 +3003,39 @@
     `;
   }
 
-  function renderDocenteEvolutivoTab(alumnoActivo, stAlumno, resumen) {
+  function renderDocenteHistItemsHtml(allHist, filtroRaw = '') {
     const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const filtroNorm = normTxt(docenteEjHistFiltro).trim();
-    const allHist = (resumen && Array.isArray(resumen.ejerciciosHistorial)) ? resumen.ejerciciosHistorial : [];
+    const filtroNorm = normTxt(filtroRaw).trim();
     const filtrados = filtroNorm
       ? allHist.filter(e => normTxt(e.nombre).includes(filtroNorm) || normTxt(e.grupoMuscular).includes(filtroNorm))
       : allHist.slice(0, 6);
     const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+
+    if (filtrados.length === 0) {
+      return `<p class="empty-hint">Sin ejercicios que coincidan con "${h(filtroRaw)}".</p>`;
+    }
+    return `
+      <div class="docente-hist-list">
+        ${filtrados.map(ej => `
+          <div class="docente-hist-row">
+            <button type="button" class="docente-hist-main" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(ej.id)}">
+              <strong>${h(ej.nombre)}${ej.esMancuernaBilateral ? ' <em class="docente-ej-cu">(c/u)</em>' : ''}</strong>
+              <small>
+                Últ (${h(fmtDM(ej.ultimaFecha))}): <strong>${ej.ultimoPeso} kg × ${ej.ultimasReps}</strong>
+                ${ej.ultimoRpe != null ? ` · RPE ${ej.ultimoRpe}` : (ej.rpePromedio != null ? ` · RPE med ${ej.rpePromedio}` : '')}
+                · 1RM ${ej.mejor1RM} kg
+              </small>
+            </button>
+            <button type="button" class="chip chip-filter" data-action="jump-evolucion-ej" data-ejercicio-id="${h(ej.id)}" title="Ver curva evolutiva">Curva</button>
+          </div>
+        `).join('')}
+      </div>
+      ${!filtroNorm && allHist.length > 6 ? `<small style="font-size: 11px; color: var(--text-dim); text-align: center; display: block; margin-top: 6px;">Mostrando los 6 más recientes. Escribí arriba para buscar entre ${allHist.length}.</small>` : ''}
+    `;
+  }
+
+  function renderDocenteEvolutivoTab(alumnoActivo, stAlumno, resumen) {
+    const allHist = (resumen && Array.isArray(resumen.ejerciciosHistorial)) ? resumen.ejerciciosHistorial : [];
 
     return `
       <div class="docente-hoy-wrap">
@@ -3023,26 +3048,9 @@
             <p class="empty-hint">El alumno todavía no registró series para calcular peso, RPE ni repes.</p>
           ` : `
             <input type="text" id="docente-ej-hist-filter" class="form-input" value="${h(docenteEjHistFiltro)}" placeholder="Buscar ejercicio (peso, RPE, repes)..." data-action="filter-docente-hist-ej" autocomplete="off">
-            ${filtrados.length === 0 ? `
-              <p class="empty-hint">Sin ejercicios que coincidan con "${h(docenteEjHistFiltro)}".</p>
-            ` : `
-              <div class="docente-hist-list">
-                ${filtrados.map(ej => `
-                  <div class="docente-hist-row">
-                    <button type="button" class="docente-hist-main" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(ej.id)}">
-                      <strong>${h(ej.nombre)}${ej.esMancuernaBilateral ? ' <em class="docente-ej-cu">(c/u)</em>' : ''}</strong>
-                      <small>
-                        Últ (${h(fmtDM(ej.ultimaFecha))}): <strong>${ej.ultimoPeso} kg × ${ej.ultimasReps}</strong>
-                        ${ej.ultimoRpe != null ? ` · RPE ${ej.ultimoRpe}` : (ej.rpePromedio != null ? ` · RPE med ${ej.rpePromedio}` : '')}
-                        · 1RM ${ej.mejor1RM} kg
-                      </small>
-                    </button>
-                    <button type="button" class="chip chip-filter" data-action="jump-evolucion-ej" data-ejercicio-id="${h(ej.id)}" title="Ver curva evolutiva">Curva</button>
-                  </div>
-                `).join('')}
-              </div>
-              ${!filtroNorm && allHist.length > 6 ? `<small style="font-size: 11px; color: var(--text-dim); text-align: center;">Mostrando los 6 más recientes. Escribí arriba para buscar entre ${allHist.length}.</small>` : ''}
-            `}
+            <div id="docente-hist-results">
+              ${renderDocenteHistItemsHtml(allHist, docenteEjHistFiltro)}
+            </div>
           `}
         </div>
 
@@ -3051,9 +3059,55 @@
     `;
   }
 
+  function renderAsistenciaDotHeatmapSVG(mapaAnual) {
+    if (!mapaAnual || !Array.isArray(mapaAnual.anios) || mapaAnual.anios.length === 0) return '';
+    const cellStep = 6.4;
+    const padL = 2;
+    const padT = 13;
+    const dotR = 2.35;
+
+    return `
+      <div class="docente-heatmap-wrap">
+        ${mapaAnual.anios.map((anio, idx) => {
+          const w = Math.ceil(anio.numCols * cellStep + padL * 2);
+          const ht = Math.ceil(padT + 7 * cellStep + 2);
+          return `
+            <div class="docente-heatmap-year">
+              <div class="docente-heatmap-head">
+                <strong>${anio.year}</strong>
+                <span>${anio.totalDias} ${anio.totalDias === 1 ? 'día' : 'días'}</span>
+              </div>
+              <svg viewBox="0 0 ${w} ${ht}" class="docente-heatmap-svg" role="img" aria-label="Mapa anual de asistencia ${anio.year}: ${anio.totalDias} días entrenados">
+                ${anio.meses.map(m => {
+                  const mx = (padL + m.col * cellStep).toFixed(1);
+                  return `<text x="${mx}" y="9" font-size="8.2" font-weight="600" fill="var(--text-dim)">${h(m.label)}</text>`;
+                }).join('')}
+                ${anio.celdas.map(c => {
+                  const cx = (padL + c.col * cellStep + cellStep / 2).toFixed(1);
+                  const cy = (padT + c.row * cellStep + cellStep / 2).toFixed(1);
+                  const fill = c.asistio
+                    ? 'var(--heatmap-active)'
+                    : (c.esFuturo ? 'var(--heatmap-future)' : 'var(--heatmap-rest)');
+                  const hoyStroke = c.esHoy && !c.asistio ? ' stroke="var(--text-dim)" stroke-width="0.7"' : '';
+                  const lblEstado = c.asistio ? 'Entrenamiento' : (c.esFuturo ? 'Próximo' : 'Descanso');
+                  return `<circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${fill}"${hoyStroke}><title>${h(formatFechaDMY(c.fecha))} · ${lblEstado}</title></circle>`;
+                }).join('')}
+              </svg>
+              ${idx === 0 ? `
+                <div class="docente-heatmap-legend">
+                  <span><i class="hm-dot hm-rest"></i> Descanso</span>
+                  <span><i class="hm-dot hm-active"></i> Entrenamiento</span>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
   function renderDocenteSeguimientoTab(alumnoActivo, stAlumno, resumen) {
-    const cal = Engine.computeCalendarioSaludMes(stAlumno, saludCalYear, saludCalMonth);
-    const blanks = Array.from({ length: cal.primerDiaSemana }, () => '<span class="cal-blank"></span>').join('');
+    const mapaAnual = Engine.computeMapaAnualAsistencia(stAlumno, Engine.todayISO());
     const asist = resumen.asistencia;
     const rend = resumen.rendimiento;
     const obsAlumno = resumen.observacionesAlumno || [];
@@ -3081,22 +3135,12 @@
           ${stAlumno.perfil.lesiones ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700;">Antecedentes: ${h(stAlumno.perfil.lesiones)}</p>` : ''}
         </div>
 
-        <div class="card card-flat salud-cal-card">
-          <div class="cal-header">
-            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="-1" aria-label="Mes anterior">${renderIcon('arrowLeft')}</button>
-            <div class="cal-header-title"><strong>${h(cal.labelMes)} · ${cal.diasGymMes} gym</strong></div>
-            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="1" aria-label="Mes siguiente">${renderIcon('arrowRight')}</button>
+        <div class="card card-flat docente-heatmap-card" style="gap: 8px;">
+          <div class="row-between">
+            <span class="section-title">Periodicidad en el gimnasio</span>
+            <span class="section-meta">${mapaAnual.totalHistorico} ${mapaAnual.totalHistorico === 1 ? 'entreno' : 'entrenos'}</span>
           </div>
-          <div class="cal-weekdays" aria-hidden="true"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
-          <div class="cal-grid">
-            ${blanks}
-            ${cal.dias.map(d => `
-              <div class="cal-day cal-${d.nivelColor} ${d.asistioGym ? 'has-gym' : ''} ${d.esHoy ? 'is-today' : ''} ${d.esFuturo ? 'is-future' : ''}">
-                <span class="cal-num">${d.dia}</span>
-                ${d.asistioGym ? `<span class="cal-check" aria-hidden="true">${renderIcon('check')}</span>` : ''}
-              </div>
-            `).join('')}
-          </div>
+          ${renderAsistenciaDotHeatmapSVG(mapaAnual)}
         </div>
 
         <div class="card card-flat" style="gap: 8px;">
@@ -3254,7 +3298,7 @@
     const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
 
     return `
-      <div class="docente-workspace ${isMobile ? 'docente-workspace-mobile' : ''}">
+      <div class="docente-workspace ${isMobile ? 'docente-workspace-mobile docente-main-scroll' : ''}">
         <div class="docente-alumno-head">
           <div style="min-width: 0;">
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
@@ -3308,7 +3352,7 @@
           `).join('')}
         </div>
 
-        <div class="${isMobile ? 'docente-scroll-body' : ''}">
+        <div class="docente-tab-panel">
           ${tabBody}
         </div>
       </div>
@@ -3324,13 +3368,13 @@
     const stAlumno = alumnoActivo ? Store.getUserState(alumnoActivo.username) : null;
 
     return `
-      <div class="layout-phone-shell">
+      <div class="layout-phone-shell docente-no-nav">
         <header class="app-header">
           <div class="hdr-profile" style="cursor: default;">
             ${renderAvatar(user, Store.getState(), 38)}
             <span class="hdr-text">
-              <span class="hdr-kicker">Vista Docente · ${h(nombreCorto(user))}</span>
-              <span class="hdr-title">${alumnoActivo ? h(alumnoActivo.displayName) : 'Mis alumnos'}</span>
+              <span class="hdr-kicker">Vista Docente</span>
+              <span class="hdr-title">${alumnoActivo ? h(nombreCorto(alumnoActivo)) : 'Mis alumnos'}</span>
             </span>
           </div>
           <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
@@ -3369,8 +3413,9 @@
           <div style="display: flex; flex-direction: column; gap: 16px;">
             ${renderAppBrand('Vista Docente')}
 
-            <button type="button" class="btn-secondary" data-action="switch-vista-activa" data-vista="alumno">
-              ${renderIcon('bolt')} Volver a Mi entreno
+            <button type="button" class="hdr-docente-slide on" data-action="toggle-vista-docente-slide" role="switch" aria-checked="true" title="Volver a Mi entreno" style="align-self: flex-start;">
+              <span class="hdr-docente-slide-lbl">Docente</span>
+              <span class="switch on"><i></i></span>
             </button>
 
             <div style="background: var(--bg-elevated); border: 1px solid var(--border-subtle); padding: 12px; border-radius: var(--radius-md);">
@@ -3592,6 +3637,15 @@
     const state = (activeModal.targetUser || activeModal.targetUsername || draftRutina.targetUsername)
       ? Store.getUserState(activeModal.targetUser || activeModal.targetUsername || draftRutina.targetUsername)
       : Store.getState();
+
+    paintModalContent();
+    if (isSameModalOpen) {
+      const cardEl = overlay.querySelector('.modal-card');
+      if (cardEl) cardEl.classList.add('modal-no-anim');
+    }
+    return;
+
+    function paintModalContent() {
 
     // MODAL 1: Crear Cuenta Nueva Limpia (Alumno o Profesor)
     if (activeModal.type === 'register') {
@@ -5084,12 +5138,14 @@
       `;
       return;
     }
+    }
   }
 
   // ==========================================
   // 10. RENDER PRINCIPAL ADAPTATIVO (SIN SELECTOR MANUAL)
   // ==========================================
   function render() {
+    renderPendiente = false;
     const root = document.getElementById('app-root');
     if (!root) return;
     // Nunca redibujar en medio de un arrastre: el aviso de sincronización que llega ~0,5 s después
@@ -5121,7 +5177,7 @@
     const entNow = Engine.getEntrenamientoActivo(state);
     const currentViewKey = [
       layoutMode,
-      activeTab,
+      isDocenteView() ? `doc:${docenteSubTab}:${selectedAlumnoUsername || ''}` : activeTab,
       entNow ? entNow.id : 'none',
       entNow && entNow.modulosConfig ? entNow.modulosConfig.pasoActual : ''
     ].join('|');
@@ -5129,7 +5185,7 @@
     const prevWindowY = preserveScroll ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
     const savedScrolls = [];
     if (preserveScroll) {
-      ['.onepage-scroll-list', '.rutina-compact-list', '.pc-main', '.salud-scroll', '.historico-scroll', '.docente-scroll-body'].forEach(sel => {
+      ['.onepage-scroll-list', '.rutina-compact-list', '.pc-main', '.salud-scroll', '.historico-scroll', '.docente-main-scroll'].forEach(sel => {
         root.querySelectorAll(sel).forEach((el, idx) => {
           savedScrolls.push({ sel, idx, top: el.scrollTop });
         });
@@ -5156,7 +5212,15 @@
     `;
 
     renderFloatingTimer();
-    renderModals();
+    const openFormModalTypes = ['docente-edit-ej-dia', 'link-alumno-modal', 'rutina-builder', 'custom-ejercicio', 'perfil', 'sugerencias', 'change-pin'];
+    const existingFormModal = Boolean(
+      document.getElementById('modal-overlay')?.firstElementChild
+      && activeModal
+      && openFormModalTypes.includes(activeModal.type)
+    );
+    if (!existingFormModal) {
+      renderModals();
+    }
     initDragSort();
 
     if (preserveScroll) {
@@ -7290,7 +7354,7 @@
         const target = lista.find(a => a.username === selectedAlumnoUsername) || lista[0];
         if (target && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
           Store.descargarAlumnoPorCodigoNube(target.codigoAlumno, target.username).then(r => {
-            if (r && r.foundInCloud) {
+            if (r && r.foundInCloud && r.changed !== false) {
               docenteSyncStatus = 'Actualizado desde la nube';
               if (isDocenteView()) render();
             }
@@ -7337,7 +7401,7 @@
         const target = lista.find(a => a.username === selectedAlumnoUsername) || lista[0];
         if (target && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
           Store.descargarAlumnoPorCodigoNube(target.codigoAlumno, target.username).then(r => {
-            if (r && r.foundInCloud) {
+            if (r && r.foundInCloud && r.changed !== false) {
               docenteSyncStatus = 'Actualizado desde la nube';
               if (isDocenteView()) render();
             }
@@ -7555,7 +7619,7 @@
       const al = lista.find(x => x.username === selectedAlumnoUsername);
       if (al && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
         Store.descargarAlumnoPorCodigoNube(al.codigoAlumno, al.username).then(r => {
-          if (r && r.foundInCloud && selectedAlumnoUsername === al.username) {
+          if (r && r.foundInCloud && r.changed !== false && selectedAlumnoUsername === al.username) {
             docenteSyncStatus = 'Actualizado desde la nube';
             if (isDocenteView()) render();
           }
@@ -7703,7 +7767,13 @@
     if (typeof actions[actionName] === 'function') {
       e.preventDefault();
       accionEnCurso = true;
-      try { actions[actionName](target, e); } finally { accionEnCurso = false; }
+      try { actions[actionName](target, e); } finally {
+        accionEnCurso = false;
+        if (renderPendiente && !dragState) {
+          renderPendiente = false;
+          render();
+        }
+      }
     }
   });
 
@@ -7714,7 +7784,13 @@
     const actionName = target.getAttribute('data-action');
     if (typeof actions[actionName] === 'function') {
       accionEnCurso = true;
-      try { actions[actionName](target, e); } finally { accionEnCurso = false; }
+      try { actions[actionName](target, e); } finally {
+        accionEnCurso = false;
+        if (renderPendiente && !dragState) {
+          renderPendiente = false;
+          render();
+        }
+      }
     }
   });
 
@@ -7788,6 +7864,17 @@
     const docHistFilterTarget = e.target.closest('input[data-action="filter-docente-hist-ej"]');
     if (docHistFilterTarget) {
       docenteEjHistFiltro = docHistFilterTarget.value;
+      const box = document.getElementById('docente-hist-results');
+      if (box && isDocenteView()) {
+        const lista = getDocenteListaAlumnos(Store.user);
+        const al = lista.find(a => a.username === selectedAlumnoUsername) || lista[0];
+        const stAl = al ? Store.getUserState(al.username) : null;
+        if (stAl) {
+          const resAl = Engine.computeResumenDocenteAlumno(stAl, Engine.todayISO());
+          box.innerHTML = renderDocenteHistItemsHtml(resAl.ejerciciosHistorial || [], docenteEjHistFiltro);
+          return;
+        }
+      }
       render();
       const docHistInput = document.getElementById('docente-ej-hist-filter');
       if (docHistInput) {
@@ -8107,7 +8194,7 @@
     return el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button', 'submit'].includes(el.type);
   }
   Store.subscribe(() => {
-    if (!accionEnCurso && estaEscribiendo()) {
+    if (accionEnCurso || (!accionEnCurso && estaEscribiendo())) {
       renderPendiente = true;
       return;
     }

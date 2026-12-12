@@ -6629,6 +6629,94 @@
     };
   };
 
+  /**
+   * Construye la matriz anual de puntos de asistencia al gimnasio (estilo Symmetry):
+   * filas Lunes (0) -> Domingo (6) × columnas de semanas (1 Ene -> 31 Dic),
+   * agrupada por año descendente.
+   */
+  Engine.computeMapaAnualAsistencia = function (state, fechaISO = Engine.todayISO()) {
+    const baseFecha = (typeof fechaISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaISO))
+      ? fechaISO
+      : Engine.todayISO();
+    const curYear = Number(baseFecha.slice(0, 4)) || new Date().getFullYear();
+
+    const fechasSet = new Set();
+    if (state) {
+      const entActivos = (state.entrenamientos || []).filter(t => t && !t.deleted);
+      const entById = new Map(entActivos.map(t => [t.id, t]));
+      (Engine.getFechasAsistenciaGym(state) || []).forEach(f => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(f)) fechasSet.add(f);
+      });
+      (state.series || []).filter(s => s && !s.deleted && s.completada !== false).forEach(s => {
+        const tr = entById.get(s.entrenamientoId);
+        const f = (tr && tr.fecha) || s.fecha || '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(f)) fechasSet.add(f);
+      });
+      entActivos.forEach(t => {
+        if ((t.checkinRealizado || t.completado) && /^\d{4}-\d{2}-\d{2}$/.test(t.fecha || '')) {
+          fechasSet.add(t.fecha);
+        }
+      });
+    }
+
+    const yearsSet = new Set([curYear]);
+    let totalHistorico = 0;
+    fechasSet.forEach(f => {
+      if (f <= baseFecha) {
+        totalHistorico += 1;
+        const y = Number(f.slice(0, 4));
+        if (Number.isFinite(y) && y > 2000 && y <= curYear) {
+          yearsSet.add(y);
+        }
+      }
+    });
+
+    const years = Array.from(yearsSet).sort((a, b) => b - a);
+    const MESES_CORTO = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+    const anios = years.map(year => {
+      const jan1 = new Date(year, 0, 1, 12, 0, 0);
+      const dec31 = new Date(year, 11, 31, 12, 0, 0);
+      const daysInYear = Math.round((dec31.getTime() - jan1.getTime()) / 86400000) + 1;
+      const offsetJan1 = (jan1.getDay() + 6) % 7;
+
+      const celdas = [];
+      const meses = [];
+      let totalDias = 0;
+      let maxCol = 0;
+
+      for (let dayIdx = 0; dayIdx < daysInYear; dayIdx++) {
+        const d = new Date(year, 0, 1 + dayIdx, 12, 0, 0);
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const row = (d.getDay() + 6) % 7;
+        const col = Math.floor((offsetJan1 + dayIdx) / 7);
+        if (col > maxCol) maxCol = col;
+        if (d.getDate() === 1) {
+          meses.push({ label: MESES_CORTO[d.getMonth()], col });
+        }
+        const esFuturo = iso > baseFecha;
+        const esHoy = iso === baseFecha;
+        const asistio = !esFuturo && fechasSet.has(iso);
+        if (asistio) totalDias += 1;
+        celdas.push({ fecha: iso, col, row, asistio, esFuturo, esHoy });
+      }
+
+      return {
+        year,
+        totalDias,
+        numCols: maxCol + 1,
+        meses,
+        celdas
+      };
+    });
+
+    return {
+      fechaCorte: baseFecha,
+      totalHistorico,
+      anios
+    };
+  };
+
   // ==========================================
   // 9. ESTADO INICIAL LIMPIO CON CATÁLOGO ESTANDARIZADO
   // ==========================================

@@ -651,10 +651,6 @@
       Store.user.alumnosVinculados = [...profeRecord.alumnosVinculados];
     }
 
-    if (typeof Store.descargarAlumnoPorCodigoNube === 'function') {
-      Store.descargarAlumnoPorCodigoNube(code, targetAlumno.username).catch(() => {});
-    }
-
     Store.notify();
     return {
       ok: true,
@@ -1224,6 +1220,39 @@
         }
       }
 
+      // Verificar si realmente cambió algo respecto al estado local antes de mutar y disparar notify/render
+      const prevLocal = Store.getUserState(targetUsername);
+      const huella = s => {
+        if (!s) return '';
+        const arrLen = a => (Array.isArray(a) ? a.length : 0);
+        return [
+          Number(s.updatedAt) || 0,
+          Number(s.lastCoachPatchAt) || 0,
+          arrLen(s.series),
+          arrLen(s.entrenamientos),
+          arrLen(s.readinessLogs),
+          arrLen(s.ejerciciosSesionHoy),
+          arrLen(s.observaciones),
+          arrLen(s.rutinas)
+        ].join(':');
+      };
+      const sinCambios = Boolean(
+        prevLocal
+        && Number(cloud.updatedAt || 0) <= Number(prevLocal.updatedAt || 0)
+        && (!patchData || Number(patchData.updatedAt || 0) <= Number(prevLocal.lastCoachPatchAt || 0))
+        && huella(cloud) === huella(prevLocal)
+      );
+
+      if (sinCambios) {
+        return {
+          ok: true,
+          foundInCloud: true,
+          changed: false,
+          displayName: cloud.displayName || '',
+          updatedAt: cloud.updatedAt || prevLocal.updatedAt || Date.now()
+        };
+      }
+
       Store.commitForUser(
         targetUsername,
         s => {
@@ -1252,6 +1281,7 @@
       return {
         ok: true,
         foundInCloud: true,
+        changed: true,
         displayName: cloud.displayName || '',
         updatedAt: cloud.updatedAt || Date.now()
       };
