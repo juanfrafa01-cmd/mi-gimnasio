@@ -3804,7 +3804,42 @@
       }
     });
 
-    let fuerzaList = Array.from(fuerzaMap.values());
+    let fuerzaList = Array.from(fuerzaMap.values()).map(item => {
+      const ejObj = item.ejercicio || {};
+      const prev = Engine.getUltimaSesionEjercicio(state, item.ejercicioId, entId);
+      let ultimaSesion = null;
+      if (prev && Array.isArray(prev.series) && prev.series.length > 0) {
+        const rpeVals = prev.series.map(s => Number(s.rpe)).filter(v => Number.isFinite(v) && v > 0 && v <= 10);
+        const rpeProm = rpeVals.length > 0
+          ? Math.round((rpeVals.reduce((a, b) => a + b, 0) / rpeVals.length) * 10) / 10
+          : null;
+        ultimaSesion = {
+          fecha: prev.fecha,
+          mejorPeso: prev.mejor ? prev.mejor.pesoKg : 0,
+          mejorReps: prev.mejor ? prev.mejor.reps : 0,
+          rpePromedio: rpeProm,
+          rirMin: prev.rirMin,
+          seriesCount: prev.series.length,
+          texto: prev.texto
+        };
+      }
+      const sesMatch = sesionItemsHoy.find(x => x.ejercicioId === item.ejercicioId);
+      const rpeRaw = sesMatch && sesMatch.rpeObjetivo != null ? Number(sesMatch.rpeObjetivo) : null;
+      const rpeObj = (Number.isFinite(rpeRaw) && rpeRaw >= 5 && rpeRaw <= 10) ? rpeRaw : null;
+      const sugerencia = Engine.sugerirProgresion(state, item.ejercicioId, {
+        excluirEntrenamientoId: entId,
+        seriesObjetivo: item.seriesObjetivo,
+        repsObjetivo: item.repsObjetivo,
+        equipo: ejObj.equipo
+      });
+      return {
+        ...item,
+        rpeObjetivo: rpeObj,
+        esMancuernaBilateral: Engine.esMancuernaBilateral(ejObj),
+        ultimaSesion,
+        sugerencia
+      };
+    });
     if (entId) {
       fuerzaList = Engine.aplicarOrdenSesion(state, entId, fuerzaList);
     }
@@ -3859,6 +3894,10 @@
     const seriesObjetivo = Number(opts.seriesObjetivo) || (bloqueValido === 'activacion' || bloqueValido === 'movilidad' ? 2 : 3);
     const repsObjetivo = String(opts.repsObjetivo || (bloqueValido === 'activacion' || bloqueValido === 'movilidad' ? '12' : '8-12')).trim();
     const pesoObjetivo = Number(opts.pesoObjetivo) || 0;
+    const rawRpe = opts.rpeObjetivo !== undefined && opts.rpeObjetivo !== '' && opts.rpeObjetivo !== null ? Number(opts.rpeObjetivo) : NaN;
+    const rpeObjetivo = (Number.isFinite(rawRpe) && rawRpe >= 5 && rawRpe <= 10)
+      ? (Math.round(rawRpe * 2) / 2)
+      : null;
     const notas = String(opts.notas || '').trim();
     const movId = opts.movId || '';
 
@@ -3901,6 +3940,7 @@
           seriesObjetivo,
           repsObjetivo,
           pesoObjetivo,
+          rpeObjetivo,
           notas,
           creadoPorDocente: true,
           updatedAt: ahora
@@ -3916,6 +3956,7 @@
           seriesObjetivo,
           repsObjetivo,
           pesoObjetivo,
+          rpeObjetivo,
           notas,
           completado: false,
           creadoPorDocente: true,
@@ -6368,12 +6409,223 @@
       diasEnMes,
       diasGymMes,
       diasSaludMes,
+      metaSemanal,
       metaDiasMes,
       cumplimientoPct,
       rachaSemanas,
       diasSeguidosActivos,
       mensajeMotivacional,
       dias
+    };
+  };
+
+  /**
+   * Resumen simplificado para la Vista Docente (v3.19.0):
+   * - Frecuencia de asistencia (semana, mes, racha, última clase),
+   * - Rendimiento 30d (delta de volumen, RPE medio, consistencia),
+   * - Último reporte psicofísico y listado unificado de observaciones cargadas por el alumno,
+   * - Historial resumido por ejercicio para calcular peso, RPE y repes en un toque.
+   */
+  Engine.computeResumenDocenteAlumno = function (state, fechaISO = Engine.todayISO()) {
+    const baseFecha = (typeof fechaISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaISO))
+      ? fechaISO
+      : Engine.todayISO();
+    const [fY, fM, fD] = baseFecha.split('-').map(Number);
+
+    if (!state) {
+      return {
+        fecha: baseFecha,
+        asistencia: {
+          clasesSemanaActual: 0,
+          metaSemanal: 3,
+          diasMes: 0,
+          cumplimientoMesPct: 0,
+          rachaSemanas: 0,
+          ultimaClaseFecha: null,
+          diasDesdeUltimaClase: null,
+          diasPlanificados: []
+        },
+        rendimiento: {
+          sesiones30d: 0,
+          consistenciaPct: 0,
+          volumenKg30d: 0,
+          volumenDeltaPct: null,
+          rpePromedio30d: null,
+          readinessPromedio30d: null
+        },
+        ultimoReadiness: null,
+        observacionesAlumno: [],
+        observacionesDocente: [],
+        ejerciciosHistorial: []
+      };
+    }
+
+    const cal = Engine.computeCalendarioSaludMes(state, fY, fM);
+    const perf = Engine.computePerformanceAlumno(state, { dias: 30 });
+    const diasPlanificados = (state.perfil && Array.isArray(state.perfil.diasSemana))
+      ? state.perfil.diasSemana
+      : [];
+    const metaSemanal = cal.metaSemanal || Math.max(1, diasPlanificados.length || 3);
+
+    // Fechas únicas con asistencia real al gimnasio (fechas locales YYYY-MM-DD)
+    const entActivos = (state.entrenamientos || []).filter(t => t && !t.deleted);
+    const entById = new Map(entActivos.map(t => [t.id, t]));
+    const rutById = new Map(((state.rutinas || []).filter(r => r && !r.deleted)).map(r => [r.id, r]));
+    const fechasSet = new Set(Engine.getFechasAsistenciaGym(state) || []);
+    (state.series || []).filter(s => s && !s.deleted && s.completada !== false).forEach(s => {
+      const tr = entById.get(s.entrenamientoId);
+      const f = (tr && tr.fecha) || s.fecha || '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(f)) fechasSet.add(f);
+    });
+    entActivos.forEach(t => {
+      if ((t.checkinRealizado || t.completado) && /^\d{4}-\d{2}-\d{2}$/.test(t.fecha || '')) {
+        fechasSet.add(t.fecha);
+      }
+    });
+
+    const baseDateObj = new Date(fY, fM - 1, fD, 12, 0, 0);
+    const lunesOffset = (baseDateObj.getDay() + 6) % 7;
+    const lunesDateObj = new Date(fY, fM - 1, fD - lunesOffset, 12, 0, 0);
+    const lunesISO = `${lunesDateObj.getFullYear()}-${String(lunesDateObj.getMonth() + 1).padStart(2, '0')}-${String(lunesDateObj.getDate()).padStart(2, '0')}`;
+
+    let clasesSemanaActual = 0;
+    const fechasPasadasOHoy = [];
+    fechasSet.forEach(f => {
+      if (f <= baseFecha) {
+        fechasPasadasOHoy.push(f);
+        if (f >= lunesISO) clasesSemanaActual += 1;
+      }
+    });
+    fechasPasadasOHoy.sort();
+    const ultimaClaseFecha = fechasPasadasOHoy.length > 0 ? fechasPasadasOHoy[fechasPasadasOHoy.length - 1] : null;
+    let diasDesdeUltimaClase = null;
+    if (ultimaClaseFecha) {
+      const [uY, uM, uD] = ultimaClaseFecha.split('-').map(Number);
+      const ultObj = new Date(uY, uM - 1, uD, 12, 0, 0);
+      diasDesdeUltimaClase = Math.max(0, Math.round((baseDateObj.getTime() - ultObj.getTime()) / 86400000));
+    }
+
+    // Reportes psicofísicos recientes (ordenados descendente)
+    const readinessLogs = (state.readinessLogs || [])
+      .filter(r => r && !r.deleted)
+      .slice()
+      .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+
+    const mapReadinessItem = r => {
+      const texto = String(r.observacionAlumno || '').trim();
+      const zonaDolor = String(r.zonaDolor || '').trim();
+      const energia = Number(r.energia) || 0;
+      const estres = Number(r.estres) || 0;
+      const dolorArticular = Boolean(r.dolorArticular || zonaDolor);
+      const tieneAlerta = Boolean(dolorArticular || (estres >= 4) || (energia > 0 && energia <= 2));
+      return {
+        tipo: 'salud',
+        fecha: r.fecha || baseFecha,
+        updatedAt: Number(r.updatedAt) || 0,
+        energia: energia || 3,
+        estres: estres || 2,
+        sueno: Number(r.sueno) || 0,
+        estadoGeneral: String(r.estadoGeneral || '').trim(),
+        dolorArticular,
+        zonaDolor,
+        texto,
+        tieneAlerta
+      };
+    };
+
+    const ultimoReadiness = readinessLogs.length > 0 ? mapReadinessItem(readinessLogs[0]) : null;
+
+    // Observaciones unificadas cargadas por el alumno (Salud + notas de sesiones)
+    const obsAlumnoRaw = [];
+    readinessLogs.forEach(r => {
+      const item = mapReadinessItem(r);
+      if (item.texto || item.zonaDolor || item.tieneAlerta || item.estadoGeneral) {
+        obsAlumnoRaw.push(item);
+      }
+    });
+    entActivos.forEach(t => {
+      const nota = String(t.notas || '').trim();
+      if (!nota) return;
+      const rt = t.rutinaId ? rutById.get(t.rutinaId) : null;
+      obsAlumnoRaw.push({
+        tipo: 'sesion',
+        fecha: t.fecha || baseFecha,
+        updatedAt: Number(t.updatedAt) || 0,
+        nombreClase: String(t.nombre || (rt && rt.nombre) || 'Sesión de entrenamiento'),
+        texto: nota,
+        tieneAlerta: false
+      });
+    });
+    obsAlumnoRaw.sort((a, b) =>
+      (b.fecha || '').localeCompare(a.fecha || '')
+      || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
+    );
+
+    const observacionesDocente = (state.observaciones || [])
+      .filter(o => o && !o.deleted)
+      .slice()
+      .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, 12);
+
+    // Historial resumido por ejercicio para cálculo rápido de peso, RPE y repes
+    const ejMap = new Map();
+    [...(state.ejercicios || []), ...(Engine.CATALOGO_EJERCICIOS || [])].forEach(e => {
+      if (e && e.id && !e.deleted && !ejMap.has(e.id)) ejMap.set(e.id, e);
+    });
+    const ejerciciosHistorial = [];
+    ejMap.forEach(ej => {
+      const res = Engine.computeResumenEjercicioHistorico(state, ej.id);
+      if (!res || !res.totalClases) return;
+      const ultimaSes = res.sesiones && res.sesiones[0] ? res.sesiones[0] : null;
+      ejerciciosHistorial.push({
+        id: res.ej.id,
+        nombre: res.ej.nombre,
+        grupoMuscular: res.ej.grupoMuscular || '',
+        equipo: res.ej.equipo || '',
+        esMancuernaBilateral: Boolean(res.esMancuernaBilateral),
+        totalClases: res.totalClases,
+        ultimaFecha: res.ultimaFecha,
+        ultimoPeso: res.ultimoPeso,
+        ultimasReps: res.ultimasReps,
+        ultimoRpe: ultimaSes ? ultimaSes.rpePromedio : null,
+        rpePromedio: res.rpePromedio,
+        mejorPeso: res.mejorPeso,
+        mejorReps: res.mejorReps,
+        mejor1RM: res.mejor1RM,
+        deltaPesoKg: res.deltaPesoKg,
+        sesionesRecientes: (res.sesiones || []).slice(0, 3)
+      });
+    });
+    ejerciciosHistorial.sort((a, b) =>
+      (b.ultimaFecha || '').localeCompare(a.ultimaFecha || '')
+      || b.totalClases - a.totalClases
+      || a.nombre.localeCompare(b.nombre)
+    );
+
+    return {
+      fecha: baseFecha,
+      asistencia: {
+        clasesSemanaActual,
+        metaSemanal,
+        diasMes: cal.diasGymMes,
+        cumplimientoMesPct: cal.cumplimientoPct,
+        rachaSemanas: cal.rachaSemanas,
+        ultimaClaseFecha,
+        diasDesdeUltimaClase,
+        diasPlanificados
+      },
+      rendimiento: {
+        sesiones30d: perf.sesiones,
+        consistenciaPct: perf.consistenciaPct,
+        volumenKg30d: perf.volumenKg,
+        volumenDeltaPct: perf.volumenDeltaPct,
+        rpePromedio30d: perf.rpePromedio,
+        readinessPromedio30d: perf.readinessPromedio
+      },
+      ultimoReadiness,
+      observacionesAlumno: obsAlumnoRaw.slice(0, 20),
+      observacionesDocente,
+      ejerciciosHistorial
     };
   };
 

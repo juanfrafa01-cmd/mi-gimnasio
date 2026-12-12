@@ -4640,7 +4640,7 @@ html[data-theme="dark"] .seg-btn.active { background: color-mix(in srgb, var(--b
 }
 .docente-subtabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: 14px;
@@ -5076,3 +5076,298 @@ html[data-theme="dark"] .seg-btn.active { background: color-mix(in srgb, var(--b
 .perf-delta-chip.up { color: var(--accent-emerald); }
 .perf-delta-chip.down { color: var(--accent-rose); }
 .perf-delta-chip.flat { color: var(--text-dim); }
+
+/* v3.19.0 · Slide Docente en encabezado de Cuenta + Vista Docente simplificada */
+.ej-objetivo-profe {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+  margin-top: 2px;
+}
+.hdr-docente-slide {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.hdr-docente-slide .switch {
+  width: 36px;
+  height: 22px;
+}
+.hdr-docente-slide .switch i {
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+}
+.hdr-docente-slide .switch.on i {
+  transform: translateX(14px);
+}
+.hdr-docente-slide.on {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--accent-text);
+}
+.hdr-docente-slide-lbl {
+  line-height: 1;
+}
+
+.docente-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex-shrink: 0;
+}
+.docente-kpi-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 7px 8px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.docente-kpi-item.is-alert {
+  border-color: color-mix(in srgb, var(--accent-rose) 48%, transparent);
+  background: color-mix(in srgb, var(--accent-rose) 8%, var(--bg-card));
+}
+.docente-kpi-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+}
+.docente-kpi-item strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docente-kpi-item small {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.docente-obs-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border-left: 3px solid var(--accent);
+  text-align: left;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.docente-obs-banner.is-alert {
+  border-left-color: var(--accent-rose);
+  background: color-mix(in srgb, var(--accent-rose) 10%, var(--bg-elevated));
+}
+.docente-obs-banner-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.docente-obs-banner-txt {
+  font-size: 12px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.docente-ej-cu {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.docente-ej-ref {
+  font-size: 11.5px !important;
+  color: var(--accent-text) !important;
+}
+.docente-ej-ref.muted {
+  color: var(--text-dim) !important;
+}
+
+.docente-quick-add-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-strong);
+}
+.docente-quick-add-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+.docente-quick-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.docente-hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.docente-hist-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.docente-hist-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  background: transparent;
+  padding: 0;
+}
+.docente-hist-main strong {
+  font-size: 13px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docente-hist-main small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.docente-seg-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.docente-seg-kpis > div {
+  background: var(--bg-elevated);
+  border-radius: 10px;
+  padding: 7px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.docente-seg-kpis strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+.docente-seg-kpis span {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.docente-obs-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.docente-obs-card {
+  background: var(--bg-elevated);
+  border-left: 3px solid var(--accent-emerald);
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.docente-obs-card.is-alert {
+  border-left-color: var(--accent-rose);
+}
+
+.docente-calc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.docente-calc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.docente-calc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.docente-calc-fecha {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.docente-calc-sets {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docente-sug-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.docente-sug-bar strong {
+  display: block;
+  font-size: 12px;
+  color: var(--accent-emerald);
+}
+.docente-sug-bar small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.25;
+}
+.docente-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}

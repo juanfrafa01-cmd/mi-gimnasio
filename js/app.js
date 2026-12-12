@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.18.0';
+  const APP_VERSION = '3.19.0';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -248,8 +248,10 @@
 
   // Estado del panel del Profesor (alumno seleccionado actualmente)
   let selectedAlumnoUsername = null;
-  let docenteSubTab = 'hoy'; // 'hoy' | 'historico' | 'rutinas' | 'salud'
+  let docenteSubTab = 'sesion'; // 'sesion' | 'evolutivo' | 'seguimiento'
   let docenteSyncStatus = '';
+  let docenteEjHistFiltro = '';
+  let docenteShowRutinasBase = false;
 
   // Apariencia: presets de acento, color de fondo (por tema) y estilo de fondo
   const ACCENT_PRESETS = [
@@ -937,10 +939,14 @@
             const prevFechaDM = prev && prev.fecha ? `${prev.fecha.slice(8, 10)}/${prev.fecha.slice(5, 7)}` : '';
             const sug = Engine.sugerirProgresion(state, ej.id, { excluirEntrenamientoId: entActivo.id, repsObjetivo: item.targetReps, seriesObjetivo: item.targetSets, equipo: ej.equipo });
             const ultimaHoy = seriesDelEj[seriesDelEj.length - 1];
-            const defaultPeso = ultimaHoy ? ultimaHoy.pesoKg : (sug.pesoKg != null ? sug.pesoKg : (prev ? prev.mejor.pesoKg : 20));
+            const defaultPeso = ultimaHoy
+              ? ultimaHoy.pesoKg
+              : (Number(item.pesoObjetivo) > 0 ? Number(item.pesoObjetivo) : (sug.pesoKg != null ? sug.pesoKg : (prev ? prev.mejor.pesoKg : 20)));
             const defaultReps = ultimaHoy ? ultimaHoy.reps : (sug.reps || (prev ? prev.mejor.reps : 10));
             const defaultSeriesCant = seriesDelEj.length > 0 ? seriesDelEj.length : (item.targetSets || ej.seriesSugeridas || 3);
-            const defaultRpe = ultimaHoy && ultimaHoy.rpe != null ? String(ultimaHoy.rpe) : '';
+            const defaultRpe = ultimaHoy && ultimaHoy.rpe != null
+              ? String(ultimaHoy.rpe)
+              : (item.rpeObjetivo != null ? String(item.rpeObjetivo) : '');
             const rpeOptsHtml = [['', '—'], ['6', '6'], ['6.5', '6.5'], ['7', '7'], ['7.5', '7.5'], ['8', '8'], ['8.5', '8.5'], ['9', '9'], ['9.5', '9.5'], ['10', '10']]
               .map(([val, lbl]) => `<option value="${val}" ${defaultRpe === val ? 'selected' : ''}>${lbl}</option>`)
               .join('');
@@ -964,6 +970,7 @@
                         ? `Última vez (${h(prevFechaDM)}): <strong>${h(prev.texto)}</strong>`
                         : `<span class="primera-vez">${h(ej.grupoMuscular || '')} · primera vez</span>`}
                     </div>
+                    ${Number(item.pesoObjetivo) > 0 || item.rpeObjetivo != null ? `<small class="ej-objetivo-profe">Objetivo: ${item.targetSets}×${h(String(item.targetReps))}${Number(item.pesoObjetivo) > 0 ? ` · ${item.pesoObjetivo} kg` : ''}${item.rpeObjetivo != null ? ` · RPE ${item.rpeObjetivo}` : ''}</small>` : ''}
                     ${item.notaProfesor ? `<p class="ej-nota">${h(item.notaProfesor)}</p>` : ''}
                   </div>
                   <div class="ej-tools">
@@ -1300,6 +1307,8 @@
             bloque: ['A', 'B', 'cierre'].includes(re.bloque) ? re.bloque : 'A',
             targetSets: re.seriesObjetivo || 3,
             targetReps: re.repsObjetivo || '8-10',
+            pesoObjetivo: Number(re.pesoObjetivo) || 0,
+            rpeObjetivo: re.rpeObjetivo != null ? Number(re.rpeObjetivo) : null,
             notaProfesor: re.notaProfesor || '',
             sesionItemId: ''
           };
@@ -1320,6 +1329,8 @@
             bloque: resolvedBloque,
             targetSets: item.seriesObjetivo || ejerciciosList[existingIdx].targetSets || 3,
             targetReps: item.repsObjetivo || ejerciciosList[existingIdx].targetReps || '8-10',
+            pesoObjetivo: Number(item.pesoObjetivo) || ejerciciosList[existingIdx].pesoObjetivo || 0,
+            rpeObjetivo: item.rpeObjetivo != null ? Number(item.rpeObjetivo) : (ejerciciosList[existingIdx].rpeObjetivo || null),
             notaProfesor: item.notas || ejerciciosList[existingIdx].notaProfesor || '',
             sesionItemId: item.id
           };
@@ -1330,6 +1341,8 @@
             bloque: resolvedBloque,
             targetSets: item.seriesObjetivo || ej.seriesSugeridas || 3,
             targetReps: item.repsObjetivo || ej.repsSugeridas || '8-10',
+            pesoObjetivo: Number(item.pesoObjetivo) || 0,
+            rpeObjetivo: item.rpeObjetivo != null ? Number(item.rpeObjetivo) : null,
             notaProfesor: item.notas || '',
             sesionItemId: item.id
           });
@@ -2695,7 +2708,7 @@
     `;
   }
 
-  // 6.5 Pestaña CUENTA Y AJUSTES (Compacta One-Page, sin descanso entre series, estilo colapsado)
+  // 6.5 Pestaña CUENTA Y AJUSTES (Compacta One-Page, con slide Docente arriba en "Hola, ... / Mi cuenta")
   function renderAlumnoAjustesSection(state, user) {
     const pref = Store.getAestheticPreference();
     const themePref = Store.getThemePreference ? Store.getThemePreference() : 'dark';
@@ -2714,27 +2727,18 @@
               ${h(state.codigoAlumno)} ${renderIcon('copy')}
             </button>
           </div>
-          <button type="button" class="btn-secondary btn-sm" data-action="open-perfil-modal">Editar</button>
+          <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0;">
+            ${layoutMode === 'pc' ? `
+              <button type="button" class="hdr-docente-slide" data-action="toggle-vista-docente-slide" role="switch" aria-checked="false" title="Cambiar a vista Docente">
+                <span class="hdr-docente-slide-lbl">Docente</span>
+                <span class="switch"><i></i></span>
+              </button>
+            ` : ''}
+            <button type="button" class="btn-secondary btn-sm" data-action="open-perfil-modal">Editar</button>
+          </div>
         </div>
 
         <div class="settings-list onepage-scroll-list">
-          <div class="list-row" style="cursor: default;">
-            <span class="list-row-icon">${renderIcon('user')}</span>
-            <span class="list-row-text">
-              <strong>Modo Docente / Profesor</strong>
-              <small>${user && user.esDocente ? 'Podés alternar entre Mi entreno y Docente' : 'Activá esta vista para seguir y editar alumnos por código'}</small>
-            </span>
-            <button type="button" class="modulo-switch" data-action="toggle-modo-docente" role="switch" aria-checked="${Boolean(user && user.esDocente)}" style="min-height: 28px; padding: 0;">
-              <span class="switch ${user && user.esDocente ? 'on' : ''}"><i></i></span>
-            </button>
-          </div>
-          ${user && user.esDocente ? `
-            <button type="button" class="list-row" data-action="switch-vista-activa" data-vista="docente">
-              <span class="list-row-icon">${renderIcon('clipboard')}</span>
-              <span class="list-row-text"><strong>Abrir vista Docente</strong><small>Ver histórico y editar el día de tus alumnos</small></span>
-              ${renderIcon('arrowRight')}
-            </button>
-          ` : ''}
           <div class="list-row" style="cursor: default;">
             <span class="list-row-icon">${renderIcon('refresh')}</span>
             <span class="list-row-text">
@@ -2829,6 +2833,7 @@
   function renderDocenteRosterControls(listaAlumnos, alumnoActivo, esMovil = false) {
     if (listaAlumnos.length === 0) return '';
     if (esMovil) {
+      if (listaAlumnos.length <= 1) return '';
       return `
         <div class="docente-roster-strip">
           ${listaAlumnos.map(al => {
@@ -2868,23 +2873,31 @@
   function renderDocenteHoyTab(alumnoActivo, stAlumno) {
     const sesion = Engine.getSesionDelDiaParaDocente(stAlumno, Engine.todayISO());
     const modulos = [
-      { key: 'activacion', title: 'Activación' },
-      { key: 'movilidad', title: 'Movilidad' },
       { key: 'A', title: 'Fuerza A' },
       { key: 'B', title: 'Fuerza B' },
-      { key: 'cierre', title: 'Cierre' }
+      { key: 'cierre', title: 'Cierre' },
+      { key: 'activacion', title: 'Activación' },
+      { key: 'movilidad', title: 'Movilidad' }
     ];
+    const modulosConItems = modulos.filter(m => ((sesion.modulos && sesion.modulos[m.key]) || []).length > 0);
+    const rutinasBase = (stAlumno.rutinas || []).filter(r => !r.deleted);
+    const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
 
     return `
       <div class="docente-hoy-wrap">
         <div class="docente-session-meta">
-          <span>${sesion.enSesionActiva ? 'En sesión activa hoy' : (sesion.rutinaNombre ? `Rutina de hoy: ${h(sesion.rutinaNombre)}` : 'Planificando sesión de hoy')}</span>
+          <span>${sesion.enSesionActiva ? 'En sesión activa hoy' : (sesion.rutinaNombre ? `Rutina: ${h(sesion.rutinaNombre)}` : 'Sesión de hoy')}</span>
           <span>${h(formatFechaDMY(sesion.fecha))}</span>
         </div>
 
-        ${modulos.map(mod => {
+        ${modulosConItems.length === 0 ? `
+          <div class="card card-flat" style="text-align: center; padding: 16px;">
+            <p class="empty-hint" style="padding: 4px 0;">Todavía no hay ejercicios cargados para hoy. Sumá desde los botones de abajo o por rutina.</p>
+          </div>
+        ` : modulosConItems.map(mod => {
           const items = (sesion.modulos && sesion.modulos[mod.key]) || [];
           const filterGroup = (mod.key === 'activacion' || mod.key === 'movilidad') ? mod.key : 'todos';
+          const esFuerza = mod.key === 'A' || mod.key === 'B' || mod.key === 'cierre';
           return `
             <div class="card modulo-card docente-day-section">
               <div class="row-between">
@@ -2898,58 +2911,242 @@
                   ${renderIcon('plus')} Agregar
                 </button>
               </div>
-              ${items.length === 0 ? `<p class="empty-hint">Sin ejercicios en ${h(mod.title)}.</p>` : `
-                <div class="docente-ej-list">
-                  ${items.map(item => {
-                    const ejId = item.ejercicioId;
-                    const media = Engine.resolveEjercicioMedia(item.ejercicio || { id: ejId });
-                    const sTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.series || 2) : (item.seriesObjetivo || 3);
-                    const rTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.reps || '12') : (item.repsObjetivo || '8-10');
-                    const pTarget = mod.key === 'movilidad' ? (item.pesoKg || 0) : (item.pesoObjetivo || 0);
-                    const seriesHoy = Array.isArray(item.seriesHoy) ? item.seriesHoy : [];
-                    const ultSerie = seriesHoy.length > 0 ? seriesHoy[seriesHoy.length - 1] : null;
-                    const movId = mod.key === 'movilidad' && !item.esSesionItem ? (item.id || '') : '';
-                    return `
-                      <div class="docente-ej-row">
-                        ${media.illustrationUrl ? `<img class="check-row-img" src="${h(media.illustrationUrl)}" alt="" loading="lazy">` : ''}
-                        <div class="docente-ej-info">
-                          <strong>${h(item.nombre)}</strong>
-                          <small>${String(rTarget).includes('×') ? h(String(rTarget)) : `${sTarget} × ${h(String(rTarget))}`}${pTarget > 0 ? ` · ${pTarget} kg` : ''}</small>
-                          ${item.notas ? `<small class="docente-ej-nota">Nota: ${h(item.notas)}</small>` : ''}
-                          ${ultSerie ? `
-                            <span class="docente-done-tag">Hoy: ${seriesHoy.length} × ${ultSerie.pesoKg} kg × ${ultSerie.reps}</span>
-                          ` : (item.completado ? `<span class="docente-done-tag">✓ Hecho</span>` : '')}
-                        </div>
-                        <div class="docente-ej-actions">
-                          <button type="button" class="btn-eye-icon" data-action="view-ejercicio" data-ejercicio-id="${h(ejId)}" title="Ver técnica">${renderIcon('eye')}</button>
-                          <button type="button" class="btn-icon-action"
-                            data-action="open-docente-edit-ej-dia"
-                            data-target-username="${h(alumnoActivo.username)}"
-                            data-ejercicio-id="${h(ejId)}"
-                            data-mov-id="${h(movId)}"
-                            data-bloque="${h(mod.key)}"
-                            data-nombre="${h(item.nombre)}"
-                            data-series="${h(String(sTarget))}"
-                            data-reps="${h(String(rTarget))}"
-                            data-peso="${h(String(pTarget))}"
-                            data-notas="${h(item.notas || '')}"
-                            title="Editar ejercicio del día">${renderIcon('edit')}</button>
-                          <button type="button" class="btn-icon-action danger"
-                            data-action="docente-remove-ej-dia"
-                            data-target-username="${h(alumnoActivo.username)}"
-                            data-ejercicio-id="${h(ejId)}"
-                            data-mov-id="${h(movId)}"
-                            data-bloque="${h(mod.key)}"
-                            title="Quitar del día">${renderIcon('x')}</button>
-                        </div>
+              <div class="docente-ej-list">
+                ${items.map(item => {
+                  const ejId = item.ejercicioId;
+                  const sTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.series || 2) : (item.seriesObjetivo || 3);
+                  const rTarget = mod.key === 'activacion' || mod.key === 'movilidad' ? (item.reps || '12') : (item.repsObjetivo || '8-10');
+                  const pTarget = mod.key === 'movilidad' ? (item.pesoKg || 0) : (item.pesoObjetivo || 0);
+                  const rpeTarget = item.rpeObjetivo != null ? Number(item.rpeObjetivo) : null;
+                  const seriesHoy = Array.isArray(item.seriesHoy) ? item.seriesHoy : [];
+                  const ultSerie = seriesHoy.length > 0 ? seriesHoy[seriesHoy.length - 1] : null;
+                  const movId = mod.key === 'movilidad' && !item.esSesionItem ? (item.id || '') : '';
+                  const ultSes = item.ultimaSesion || null;
+                  return `
+                    <div class="docente-ej-row">
+                      <div class="docente-ej-info">
+                        <strong>${h(item.nombre)}${item.esMancuernaBilateral ? ' <em class="docente-ej-cu">(c/u)</em>' : ''}</strong>
+                        <small>${String(rTarget).includes('×') ? h(String(rTarget)) : `${sTarget} × ${h(String(rTarget))}`}${pTarget > 0 ? ` · ${pTarget} kg` : ''}${rpeTarget ? ` · RPE ${rpeTarget}` : ''}</small>
+                        ${esFuerza ? (ultSes ? `
+                          <small class="docente-ej-ref">Ant (${h(fmtDM(ultSes.fecha))}): <strong>${ultSes.mejorPeso} kg × ${ultSes.mejorReps}</strong>${ultSes.rpePromedio != null ? ` · RPE ${ultSes.rpePromedio}` : ''}</small>
+                        ` : `<small class="docente-ej-ref muted">Sin historial previo</small>`) : ''}
+                        ${item.notas ? `<small class="docente-ej-nota">Nota: ${h(item.notas)}</small>` : ''}
+                        ${ultSerie ? `
+                          <span class="docente-done-tag">Hoy: ${seriesHoy.length} × ${ultSerie.pesoKg} kg × ${ultSerie.reps}${ultSerie.rpe ? ` · RPE ${ultSerie.rpe}` : ''}</span>
+                        ` : (item.completado ? `<span class="docente-done-tag">✓ Hecho</span>` : '')}
                       </div>
-                    `;
-                  }).join('')}
-                </div>
-              `}
+                      <div class="docente-ej-actions">
+                        ${esFuerza ? `
+                          <button type="button" class="btn-icon-action"
+                            data-action="open-detalle-ej-historico"
+                            data-ejercicio-id="${h(ejId)}"
+                            title="Historial peso, RPE y repes">${renderIcon('chart')}</button>
+                        ` : `
+                          <button type="button" class="btn-eye-icon"
+                            data-action="view-ejercicio"
+                            data-ejercicio-id="${h(ejId)}"
+                            title="Ver técnica">${renderIcon('eye')}</button>
+                        `}
+                        <button type="button" class="btn-icon-action"
+                          data-action="open-docente-edit-ej-dia"
+                          data-target-username="${h(alumnoActivo.username)}"
+                          data-ejercicio-id="${h(ejId)}"
+                          data-mov-id="${h(movId)}"
+                          data-bloque="${h(mod.key)}"
+                          data-nombre="${h(item.nombre)}"
+                          data-series="${h(String(sTarget))}"
+                          data-reps="${h(String(rTarget))}"
+                          data-peso="${h(String(pTarget))}"
+                          data-rpe="${h(rpeTarget != null ? String(rpeTarget) : '')}"
+                          data-notas="${h(item.notas || '')}"
+                          title="Editar carga, repes y RPE">${renderIcon('edit')}</button>
+                        <button type="button" class="btn-icon-action danger"
+                          data-action="docente-remove-ej-dia"
+                          data-target-username="${h(alumnoActivo.username)}"
+                          data-ejercicio-id="${h(ejId)}"
+                          data-mov-id="${h(movId)}"
+                          data-bloque="${h(mod.key)}"
+                          title="Quitar del día">${renderIcon('x')}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
             </div>
           `;
         }).join('')}
+
+        <div class="docente-quick-add-box">
+          <span class="docente-quick-add-lbl">Sumar ejercicio hoy a:</span>
+          <div class="docente-quick-add-row">
+            ${modulos.map(mod => {
+              const fg = (mod.key === 'activacion' || mod.key === 'movilidad') ? mod.key : 'todos';
+              return `
+                <button type="button" class="chip chip-filter"
+                  data-action="open-catalog-picker"
+                  data-mode="docente-day"
+                  data-bloque="${mod.key}"
+                  data-filter-group="${fg}"
+                  data-target-username="${h(alumnoActivo.username)}">+ ${h(mod.title)}</button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <button type="button" class="btn-secondary btn-sm docente-rutinas-toggle" data-action="toggle-docente-rutinas-base" style="width: 100%; justify-content: space-between;">
+          <span>Rutinas base (${rutinasBase.length})</span>
+          <span>${docenteShowRutinasBase ? 'Ocultar' : 'Ver / editar'}</span>
+        </button>
+
+        ${docenteShowRutinasBase ? renderDocenteRutinasTab(alumnoActivo, stAlumno) : ''}
+      </div>
+    `;
+  }
+
+  function renderDocenteEvolutivoTab(alumnoActivo, stAlumno, resumen) {
+    const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const filtroNorm = normTxt(docenteEjHistFiltro).trim();
+    const allHist = (resumen && Array.isArray(resumen.ejerciciosHistorial)) ? resumen.ejerciciosHistorial : [];
+    const filtrados = filtroNorm
+      ? allHist.filter(e => normTxt(e.nombre).includes(filtroNorm) || normTxt(e.grupoMuscular).includes(filtroNorm))
+      : allHist.slice(0, 6);
+    const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+
+    return `
+      <div class="docente-hoy-wrap">
+        <div class="card card-flat" style="gap: 8px;">
+          <div class="row-between">
+            <span class="section-title">Historial rápido por ejercicio</span>
+            <span class="section-meta">${allHist.length} realizados</span>
+          </div>
+          ${allHist.length === 0 ? `
+            <p class="empty-hint">El alumno todavía no registró series para calcular peso, RPE ni repes.</p>
+          ` : `
+            <input type="text" id="docente-ej-hist-filter" class="form-input" value="${h(docenteEjHistFiltro)}" placeholder="Buscar ejercicio (peso, RPE, repes)..." data-action="filter-docente-hist-ej" autocomplete="off">
+            ${filtrados.length === 0 ? `
+              <p class="empty-hint">Sin ejercicios que coincidan con "${h(docenteEjHistFiltro)}".</p>
+            ` : `
+              <div class="docente-hist-list">
+                ${filtrados.map(ej => `
+                  <div class="docente-hist-row">
+                    <button type="button" class="docente-hist-main" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(ej.id)}">
+                      <strong>${h(ej.nombre)}${ej.esMancuernaBilateral ? ' <em class="docente-ej-cu">(c/u)</em>' : ''}</strong>
+                      <small>
+                        Últ (${h(fmtDM(ej.ultimaFecha))}): <strong>${ej.ultimoPeso} kg × ${ej.ultimasReps}</strong>
+                        ${ej.ultimoRpe != null ? ` · RPE ${ej.ultimoRpe}` : (ej.rpePromedio != null ? ` · RPE med ${ej.rpePromedio}` : '')}
+                        · 1RM ${ej.mejor1RM} kg
+                      </small>
+                    </button>
+                    <button type="button" class="chip chip-filter" data-action="jump-evolucion-ej" data-ejercicio-id="${h(ej.id)}" title="Ver curva evolutiva">Curva</button>
+                  </div>
+                `).join('')}
+              </div>
+              ${!filtroNorm && allHist.length > 6 ? `<small style="font-size: 11px; color: var(--text-dim); text-align: center;">Mostrando los 6 más recientes. Escribí arriba para buscar entre ${allHist.length}.</small>` : ''}
+            `}
+          `}
+        </div>
+
+        ${renderPerformanceDashboard(stAlumno)}
+      </div>
+    `;
+  }
+
+  function renderDocenteSeguimientoTab(alumnoActivo, stAlumno, resumen) {
+    const cal = Engine.computeCalendarioSaludMes(stAlumno, saludCalYear, saludCalMonth);
+    const blanks = Array.from({ length: cal.primerDiaSemana }, () => '<span class="cal-blank"></span>').join('');
+    const asist = resumen.asistencia;
+    const rend = resumen.rendimiento;
+    const obsAlumno = resumen.observacionesAlumno || [];
+    const obsDoc = resumen.observacionesDocente || [];
+    const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+
+    return `
+      <div class="docente-hoy-wrap">
+        <div class="card card-flat" style="gap: 8px;">
+          <div class="row-between">
+            <span class="section-title">Frecuencia de asistencia</span>
+            <span class="badge badge-blue">${asist.cumplimientoMesPct}% meta</span>
+          </div>
+          <div class="docente-seg-kpis">
+            <div><strong>${asist.clasesSemanaActual}/${asist.metaSemanal}</strong><span>esta semana</span></div>
+            <div><strong>${asist.diasMes}</strong><span>días en mes</span></div>
+            <div><strong>${asist.rachaSemanas}s</strong><span>racha</span></div>
+            <div><strong>${rend.consistenciaPct}%</strong><span>constancia 30d</span></div>
+          </div>
+          <p style="font-size: 12px; color: var(--text-muted); line-height: 1.45;">
+            Días: <strong>${asist.diasPlanificados.length > 0 ? asist.diasPlanificados.map(h).join(', ') : 'A definir'}</strong> ·
+            Horario: <strong>${h(stAlumno.perfil.horarioHabitual || '19:00')} hs</strong> ·
+            Peso ${h(stAlumno.perfil.pesoKg || '—')} kg · Altura ${h(stAlumno.perfil.alturaCm || '—')} cm
+          </p>
+          ${stAlumno.perfil.lesiones ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700;">Antecedentes: ${h(stAlumno.perfil.lesiones)}</p>` : ''}
+        </div>
+
+        <div class="card card-flat salud-cal-card">
+          <div class="cal-header">
+            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="-1" aria-label="Mes anterior">${renderIcon('arrowLeft')}</button>
+            <div class="cal-header-title"><strong>${h(cal.labelMes)} · ${cal.diasGymMes} gym</strong></div>
+            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="1" aria-label="Mes siguiente">${renderIcon('arrowRight')}</button>
+          </div>
+          <div class="cal-weekdays" aria-hidden="true"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+          <div class="cal-grid">
+            ${blanks}
+            ${cal.dias.map(d => `
+              <div class="cal-day cal-${d.nivelColor} ${d.asistioGym ? 'has-gym' : ''} ${d.esHoy ? 'is-today' : ''} ${d.esFuturo ? 'is-future' : ''}">
+                <span class="cal-num">${d.dia}</span>
+                ${d.asistioGym ? `<span class="cal-check" aria-hidden="true">${renderIcon('check')}</span>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card card-flat" style="gap: 8px;">
+          <div class="row-between">
+            <span class="section-title">Observaciones cargadas por el alumno</span>
+            <span class="section-meta">${obsAlumno.length}</span>
+          </div>
+          ${obsAlumno.length === 0 ? `<p class="empty-hint">El alumno no cargó comentarios ni reportes todavía.</p>` : `
+            <div class="docente-obs-feed">
+              ${obsAlumno.slice(0, 12).map(o => `
+                <div class="docente-obs-card ${o.tieneAlerta ? 'is-alert' : ''}">
+                  <div class="row-between" style="font-size: 11px;">
+                    <strong>${h(fmtDM(o.fecha))} · ${o.tipo === 'salud' ? 'Salud' : h(o.nombreClase || 'Sesión')}</strong>
+                    <span style="color: var(--text-dim);">${o.tipo === 'salud' ? `Energía ${o.energia}/5 · Estrés ${o.estres}/5` : 'Nota de sesión'}</span>
+                  </div>
+                  ${o.zonaDolor ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700; margin-top: 2px;">Molestia / dolor: ${h(o.zonaDolor)}</p>` : ''}
+                  ${o.texto ? `<p style="font-size: 12.5px; color: var(--text-main); margin-top: 2px;">"${h(o.texto)}"</p>` : (o.estadoGeneral ? `<p style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">Estado: ${h(o.estadoGeneral)}</p>` : '')}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <div class="card card-flat" style="gap: 8px;">
+          <span class="section-title">Indicaciones del docente</span>
+          <form data-action="trainer-add-observacion" data-target-username="${h(alumnoActivo.username)}" style="display: flex; flex-direction: column; gap: 8px;">
+            <select id="trainer-obs-cat" class="form-input">
+              <option value="Ajuste Biomecánico">Ajuste Biomecánico</option>
+              <option value="Alerta Clínica">Alerta Clínica</option>
+              <option value="Planificación de Carga">Planificación de Carga</option>
+              <option value="Nutrición / Descanso">Nutrición / Descanso</option>
+            </select>
+            <input type="text" id="trainer-obs-text" class="form-input" placeholder="Indicaciones para el alumno..." required>
+            <button type="submit" class="btn-primary btn-sm">+ Guardar indicación</button>
+          </form>
+          ${obsDoc.length === 0 ? `<p class="empty-hint">Sin indicaciones todavía.</p>` : obsDoc.slice(0, 6).map(o => `
+            <div class="timeline-item">
+              <div class="row-between" style="font-size: 11px; color: var(--text-dim);">
+                <strong>${h(o.autor)} · ${h(o.categoria)}</strong>
+                <span>${h(o.fecha)} ${h(o.hora)}</span>
+              </div>
+              <p style="font-size: 12.5px; margin-top: 3px;">${h(o.texto)}</p>
+            </div>
+          `).join('')}
+        </div>
+
+        <p class="local-privacy-note" style="margin: 0;">
+          ${renderIcon('lock')}
+          <span>Las fotos personales del alumno son 100% privadas en su teléfono y nunca se muestran al docente.</span>
+        </p>
       </div>
     `;
   }
@@ -3003,87 +3200,6 @@
     `;
   }
 
-  function renderDocenteSaludTab(alumnoActivo, stAlumno) {
-    const cal = Engine.computeCalendarioSaludMes(stAlumno, saludCalYear, saludCalMonth);
-    const blanks = Array.from({ length: cal.primerDiaSemana }, () => '<span class="cal-blank"></span>').join('');
-    const logs = (stAlumno.readinessLogs || []).filter(r => !r.deleted).slice(0, 12);
-    const obs = (stAlumno.observaciones || []).filter(o => !o.deleted);
-    return `
-      <div class="docente-hoy-wrap">
-        <div class="card card-flat">
-          <div class="row-between">
-            <strong style="font-size: 14px;">Ficha física</strong>
-            <span class="badge badge-blue">${h(stAlumno.codigoAlumno)}</span>
-          </div>
-          <p style="font-size: 12.5px; color: var(--text-muted); line-height: 1.5;">
-            Peso: <strong>${h(stAlumno.perfil.pesoKg || '—')} kg</strong> ·
-            Altura: <strong>${h(stAlumno.perfil.alturaCm || '—')} cm</strong> ·
-            Días: <strong>${(stAlumno.perfil.diasSemana || []).length > 0 ? stAlumno.perfil.diasSemana.map(h).join(', ') : 'A definir'}</strong> ·
-            Horario: <strong>${h(stAlumno.perfil.horarioHabitual || '19:00')} hs</strong>
-          </p>
-          ${stAlumno.perfil.lesiones ? `<p style="font-size: 12px; color: var(--accent-rose); font-weight: 700;">Antecedentes: ${h(stAlumno.perfil.lesiones)}</p>` : ''}
-        </div>
-
-        <div class="card card-flat salud-cal-card">
-          <div class="cal-header">
-            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="-1" aria-label="Mes anterior">${renderIcon('arrowLeft')}</button>
-            <div class="cal-header-title"><strong>${h(cal.labelMes)} · ${cal.diasGymMes} gym</strong></div>
-            <button type="button" class="cal-nav-btn" data-action="nav-salud-cal-mes" data-delta="1" aria-label="Mes siguiente">${renderIcon('arrowRight')}</button>
-          </div>
-          <div class="cal-weekdays" aria-hidden="true"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
-          <div class="cal-grid">
-            ${blanks}
-            ${cal.dias.map(d => `
-              <div class="cal-day cal-${d.nivelColor} ${d.asistioGym ? 'has-gym' : ''} ${d.esHoy ? 'is-today' : ''} ${d.esFuturo ? 'is-future' : ''}">
-                <span class="cal-num">${d.dia}</span>
-                ${d.asistioGym ? `<span class="cal-check" aria-hidden="true">${renderIcon('check')}</span>` : ''}
-              </div>
-            `).join('')}
-          </div>
-        </div>
-
-        <div class="card card-flat" style="gap: 8px;">
-          <h3 class="card-title">Observaciones del profesor</h3>
-          <form data-action="trainer-add-observacion" data-target-username="${h(alumnoActivo.username)}" style="display: flex; flex-direction: column; gap: 8px;">
-            <select id="trainer-obs-cat" class="form-input">
-              <option value="Ajuste Biomecánico">Ajuste Biomecánico</option>
-              <option value="Alerta Clínica">Alerta Clínica</option>
-              <option value="Planificación de Carga">Planificación de Carga</option>
-              <option value="Nutrición / Descanso">Nutrición / Descanso</option>
-            </select>
-            <input type="text" id="trainer-obs-text" class="form-input" placeholder="Indicaciones para el alumno..." required>
-            <button type="submit" class="btn-primary btn-sm">+ Guardar observación</button>
-          </form>
-          ${obs.length === 0 ? `<p class="empty-hint">Sin observaciones todavía.</p>` : obs.slice(0, 6).map(o => `
-            <div class="timeline-item">
-              <div class="row-between" style="font-size: 11px; color: var(--text-dim);">
-                <strong>${h(o.autor)} · ${h(o.categoria)}</strong>
-                <span>${h(o.fecha)} ${h(o.hora)}</span>
-              </div>
-              <p style="font-size: 12.5px; margin-top: 3px;">${h(o.texto)}</p>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="card card-flat" style="gap: 8px;">
-          <h3 class="card-title">Reportes psicofísicos recientes</h3>
-          ${logs.length === 0 ? `<p class="empty-hint">Sin registros de salud aún.</p>` : logs.map(l => `
-            <div style="background: var(--bg-elevated); border-left: 3px solid ${l.estres >= 4 || l.dolorArticular ? 'var(--accent-rose)' : 'var(--accent-emerald)'}; padding: 8px 10px; border-radius: 10px; font-size: 12px;">
-              <div class="row-between"><strong>${h(formatFechaDMY(l.fecha))}</strong><span>Energía ${l.energia}/5 · Estrés ${l.estres}/5</span></div>
-              ${l.zonaDolor ? `<p style="color: var(--accent-rose); font-weight: 700; margin-top: 2px;">Dolor: ${h(l.zonaDolor)}</p>` : ''}
-              ${l.observacionAlumno ? `<p style="color: var(--text-muted); margin-top: 2px;">"${h(l.observacionAlumno)}"</p>` : ''}
-            </div>
-          `).join('')}
-        </div>
-
-        <p class="local-privacy-note" style="margin: 0;">
-          ${renderIcon('lock')}
-          <span>Las fotos personales del alumno son 100% privadas en su teléfono y nunca se muestran al docente.</span>
-        </p>
-      </div>
-    `;
-  }
-
   function renderDocenteAlumnoWorkspace(alumnoActivo, stAlumno, isMobile = false) {
     if (!alumnoActivo || !stAlumno) {
       return `
@@ -3099,17 +3215,43 @@
       `;
     }
 
+    const resumen = Engine.computeResumenDocenteAlumno(stAlumno, Engine.todayISO());
+    const asist = resumen.asistencia;
+    const rend = resumen.rendimiento;
+    const ultRead = resumen.ultimoReadiness;
+    const ultObsAlumno = (resumen.observacionesAlumno || [])[0] || null;
+
+    // Compatibilidad con tabs heredados
+    const tabNorm = docenteSubTab === 'hoy'
+      ? 'sesion'
+      : (docenteSubTab === 'historico'
+        ? 'evolutivo'
+        : (docenteSubTab === 'salud' || docenteSubTab === 'rutinas' ? 'seguimiento' : docenteSubTab));
+
     const updatedTxt = stAlumno.updatedAt ? new Date(stAlumno.updatedAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
     let tabBody = '';
-    if (docenteSubTab === 'historico') {
-      tabBody = renderAlumnoHistoricoSection(stAlumno, alumnoActivo);
-    } else if (docenteSubTab === 'rutinas') {
-      tabBody = renderDocenteRutinasTab(alumnoActivo, stAlumno);
-    } else if (docenteSubTab === 'salud') {
-      tabBody = renderDocenteSaludTab(alumnoActivo, stAlumno);
+    if (tabNorm === 'evolutivo') {
+      tabBody = renderDocenteEvolutivoTab(alumnoActivo, stAlumno, resumen);
+    } else if (tabNorm === 'seguimiento') {
+      tabBody = renderDocenteSeguimientoTab(alumnoActivo, stAlumno, resumen);
     } else {
       tabBody = renderDocenteHoyTab(alumnoActivo, stAlumno);
     }
+
+    const asistSub = `${asist.diasMes} en mes${asist.rachaSemanas >= 2 ? ` · ${asist.rachaSemanas}s racha` : ''}`;
+    const rendMain = rend.volumenDeltaPct != null
+      ? `${rend.volumenDeltaPct >= 0 ? '+' : ''}${rend.volumenDeltaPct}% vol.`
+      : `${rend.sesiones30d} cl. (30d)`;
+    const rendSub = rend.rpePromedio30d != null
+      ? `RPE ${rend.rpePromedio30d}`
+      : `Const. ${rend.consistenciaPct}%`;
+    const estadoMain = asist.diasDesdeUltimaClase === 0
+      ? 'Hoy entrenó'
+      : (asist.diasDesdeUltimaClase != null ? `Hace ${asist.diasDesdeUltimaClase} d` : 'Sin clases');
+    const estadoSub = ultRead
+      ? (ultRead.zonaDolor ? `Dolor: ${ultRead.zonaDolor}` : `Energía ${ultRead.energia}/5`)
+      : 'Sin reporte';
+    const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
 
     return `
       <div class="docente-workspace ${isMobile ? 'docente-workspace-mobile' : ''}">
@@ -3131,14 +3273,38 @@
           </div>
         </div>
 
+        <div class="docente-kpi-strip">
+          <div class="docente-kpi-item">
+            <span class="docente-kpi-lbl">Asistencia</span>
+            <strong>${asist.clasesSemanaActual}/${asist.metaSemanal} sem.</strong>
+            <small>${h(asistSub)}</small>
+          </div>
+          <div class="docente-kpi-item">
+            <span class="docente-kpi-lbl">Rendimiento</span>
+            <strong>${h(rendMain)}</strong>
+            <small>${h(rendSub)}</small>
+          </div>
+          <div class="docente-kpi-item ${ultRead && ultRead.tieneAlerta ? 'is-alert' : ''}">
+            <span class="docente-kpi-lbl">Estado</span>
+            <strong>${h(estadoMain)}</strong>
+            <small>${h(estadoSub)}</small>
+          </div>
+        </div>
+
+        ${ultObsAlumno ? `
+          <button type="button" class="docente-obs-banner ${ultObsAlumno.tieneAlerta ? 'is-alert' : ''}" data-action="docente-set-tab" data-tab="seguimiento">
+            <span class="docente-obs-banner-lbl">Obs. alumno (${h(fmtDM(ultObsAlumno.fecha))}):</span>
+            <span class="docente-obs-banner-txt">${h(ultObsAlumno.zonaDolor ? `${ultObsAlumno.zonaDolor}${ultObsAlumno.texto ? ` · ${ultObsAlumno.texto}` : ''}` : (ultObsAlumno.texto || ultObsAlumno.estadoGeneral || ''))}</span>
+          </button>
+        ` : ''}
+
         <div class="docente-subtabs" role="tablist">
           ${[
-            ['hoy', 'Hoy'],
-            ['historico', 'Histórico'],
-            ['rutinas', 'Rutinas'],
-            ['salud', 'Salud']
+            ['sesion', 'Sesión'],
+            ['evolutivo', 'Evolutivo'],
+            ['seguimiento', 'Seguimiento']
           ].map(([k, lbl]) => `
-            <button type="button" class="onepage-tab-btn ${docenteSubTab === k ? 'active' : ''}" data-action="docente-set-tab" data-tab="${k}" role="tab" aria-selected="${docenteSubTab === k}">${lbl}</button>
+            <button type="button" class="onepage-tab-btn ${tabNorm === k ? 'active' : ''}" data-action="docente-set-tab" data-tab="${k}" role="tab" aria-selected="${tabNorm === k}">${lbl}</button>
           `).join('')}
         </div>
 
@@ -3167,12 +3333,13 @@
               <span class="hdr-title">${alumnoActivo ? h(alumnoActivo.displayName) : 'Mis alumnos'}</span>
             </span>
           </div>
-          <div style="display: flex; align-items: center; gap: 6px;">
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
             <button type="button" class="btn-secondary btn-sm" data-action="open-link-alumno-modal" style="min-height: 32px; padding: 0 9px; font-size: 12px !important;">
-              ${renderIcon('plus')} Código
+              ${renderIcon('plus')} Cód.
             </button>
-            <button type="button" class="docente-pill-switch active" data-action="switch-vista-activa" data-vista="alumno" title="Volver a mi entrenamiento">
-              Mi entreno
+            <button type="button" class="hdr-docente-slide on" data-action="toggle-vista-docente-slide" role="switch" aria-checked="true" title="Volver a Mi entreno">
+              <span class="hdr-docente-slide-lbl">Docente</span>
+              <span class="switch on"><i></i></span>
             </button>
           </div>
         </header>
@@ -3266,15 +3433,22 @@
               <span class="hdr-title">${{ hoy: `Hola, ${h(nombreCorto(user))}`, rutinas: 'Rutinas', historico: 'Histórico', evolucion: 'Histórico', salud: 'Salud', ajustes: 'Mi cuenta' }[activeTab] || 'Fitness MiniApp'}</span>
             </span>
           </button>
-          <div style="display: flex; align-items: center; gap: 6px;">
-            ${user && user.esDocente ? `
-              <button type="button" class="docente-pill-switch" data-action="switch-vista-activa" data-vista="docente" title="Cambiar a vista Docente">
-                Docente
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+            ${activeTab === 'ajustes' ? `
+              <button type="button" class="hdr-docente-slide" data-action="toggle-vista-docente-slide" role="switch" aria-checked="false" title="Cambiar a vista Docente">
+                <span class="hdr-docente-slide-lbl">Docente</span>
+                <span class="switch"><i></i></span>
               </button>
-            ` : ''}
-            <button type="button" class="icon-btn" data-action="open-sugerencias-modal" title="Enviar sugerencia" aria-label="Enviar sugerencia">
-              ${renderIcon('bulb')}
-            </button>
+            ` : `
+              ${user && user.esDocente ? `
+                <button type="button" class="docente-pill-switch" data-action="switch-vista-activa" data-vista="docente" title="Cambiar a vista Docente">
+                  Docente
+                </button>
+              ` : ''}
+              <button type="button" class="icon-btn" data-action="open-sugerencias-modal" title="Enviar sugerencia" aria-label="Enviar sugerencia">
+                ${renderIcon('bulb')}
+              </button>
+            `}
           </div>
         </header>
 
@@ -4056,8 +4230,22 @@
         ['B', 'Fuerza B'],
         ['cierre', 'Cierre']
       ];
+      const stTarget = activeModal.targetUser ? Store.getUserState(activeModal.targetUser) : null;
+      const histEj = stTarget && activeModal.ejercicioId
+        ? Engine.computeResumenEjercicioHistorico(stTarget, activeModal.ejercicioId)
+        : null;
+      const sugEj = stTarget && activeModal.ejercicioId
+        ? Engine.sugerirProgresion(stTarget, activeModal.ejercicioId, {
+            seriesObjetivo: Number(activeModal.series) || 3,
+            repsObjetivo: activeModal.reps || '8-10'
+          })
+        : null;
+      const fmtDM = iso => (iso && iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+      const recientes = histEj && Array.isArray(histEj.sesiones) ? histEj.sesiones.slice(0, 3) : [];
+      const rpeEditVal = activeModal.rpe != null && activeModal.rpe !== '' ? String(activeModal.rpe) : '';
+
       overlay.innerHTML = `
-        <div class="modal-card" style="max-width: 460px;">
+        <div class="modal-card" style="max-width: 470px; gap: 10px;">
           <div class="modal-header-sticky">
             <div style="min-width: 0;">
               <h2 class="modal-title" style="font-size: 17px;">${h(activeModal.nombre || 'Editar ejercicio')}</h2>
@@ -4065,6 +4253,42 @@
             </div>
             <button type="button" class="btn-close-modal" data-action="close-modal" title="Cerrar">${renderIcon('x')}</button>
           </div>
+
+          <div class="docente-calc-box">
+            <div class="row-between">
+              <strong style="font-size: 12px;">Historial reciente (${histEj ? histEj.totalClases : 0} cl.)</strong>
+              ${histEj ? `
+                <button type="button" class="btn-link" data-action="open-detalle-ej-historico" data-ejercicio-id="${h(activeModal.ejercicioId)}" style="font-size: 12px; padding: 0;">Ver historial completo</button>
+              ` : ''}
+            </div>
+            ${recientes.length === 0 ? `
+              <small style="font-size: 11.5px; color: var(--text-dim);">Sin registros previos de este ejercicio para este alumno.</small>
+            ` : `
+              ${histEj && histEj.esMancuernaBilateral ? `<small style="font-size: 11px; color: var(--accent-text);">Peso por mancuerna (el volumen se calcula ×2)</small>` : ''}
+              <div class="docente-calc-list">
+                ${recientes.map(ses => `
+                  <div class="docente-calc-row">
+                    <span class="docente-calc-fecha">${h(fmtDM(ses.fecha))}</span>
+                    <span class="docente-calc-sets">${(ses.series || []).map(sr => `${sr.pesoKg}×${sr.reps}`).join(' · ')}</span>
+                    ${ses.rpePromedio != null ? `<span class="perf-rpe-pill ${ses.rpePromedio <= 6.5 ? 'suave' : (ses.rpePromedio <= 8.5 ? 'optimo' : 'limite')}">RPE ${ses.rpePromedio}</span>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `}
+            ${sugEj && sugEj.pesoKg != null ? `
+              <div class="docente-sug-bar">
+                <div style="min-width: 0;">
+                  <strong>Sugerido: ${sugEj.pesoKg} kg × ${sugEj.reps}</strong>
+                  <small>${h(sugEj.motivo)}</small>
+                </div>
+                <button type="button" class="btn-secondary btn-sm"
+                  data-action="docente-aplicar-sugerencia"
+                  data-peso="${h(String(sugEj.pesoKg))}"
+                  data-reps="${h(String(sugEj.reps))}">Aplicar</button>
+              </div>
+            ` : ''}
+          </div>
+
           <form data-action="docente-submit-edit-ej-dia" style="display: flex; flex-direction: column; gap: 10px;">
             <div class="form-group">
               <label class="form-label" for="doc-edit-bloque">Módulo</label>
@@ -4072,7 +4296,7 @@
                 ${bloqueOpts.map(([val, lbl]) => `<option value="${val}" ${activeModal.bloque === val ? 'selected' : ''}>${lbl}</option>`).join('')}
               </select>
             </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+            <div class="docente-edit-grid">
               <div class="form-group">
                 <label class="form-label" for="doc-edit-series">Series</label>
                 <input type="text" id="doc-edit-series" class="form-input" value="${h(String(activeModal.series || 3))}" inputmode="numeric" required data-select-on-focus="1">
@@ -4084,6 +4308,12 @@
               <div class="form-group">
                 <label class="form-label" for="doc-edit-peso">Peso (kg)</label>
                 <input type="text" id="doc-edit-peso" class="form-input" value="${h(String(activeModal.peso || 0))}" inputmode="decimal" data-select-on-focus="1">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="doc-edit-rpe">RPE obj.</label>
+                <select id="doc-edit-rpe" class="form-input">
+                  ${[['', '—'], ['6', '6'], ['6.5', '6.5'], ['7', '7'], ['7.5', '7.5'], ['8', '8'], ['8.5', '8.5'], ['9', '9'], ['9.5', '9.5'], ['10', '10']].map(([val, lbl]) => `<option value="${val}" ${rpeEditVal === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+                </select>
               </div>
             </div>
             <div class="form-group">
@@ -6763,7 +6993,11 @@
       previousModal = null;
       evolucionEjercicioId = ejercicioId;
       evolucionEjFiltro = '';
-      historicoModo = 'evolucion';
+      if (isDocenteView()) {
+        docenteSubTab = 'evolutivo';
+      } else {
+        historicoModo = 'evolucion';
+      }
       render();
     },
 
@@ -7072,6 +7306,46 @@
       }
     },
 
+    'toggle-vista-docente-slide': () => {
+      const enDocente = isDocenteView();
+      if (enDocente) {
+        if (typeof Store.setVistaActiva === 'function') {
+          Store.setVistaActiva('alumno');
+        }
+        layoutMode = getAutoLayoutMode();
+        docenteSyncStatus = '';
+        render();
+        if (typeof Store.descargarCambiosDocenteNube === 'function') {
+          Store.descargarCambiosDocenteNube().then(res => {
+            if (res && res.applied) {
+              showToast(`✓ ${res.coachName} actualizó tus ejercicios`);
+              render();
+            }
+          }).catch(() => {});
+        }
+      } else {
+        if (Store.user && !Store.user.esDocente && typeof Store.setModoDocente === 'function') {
+          Store.setModoDocente(true);
+        }
+        if (typeof Store.setVistaActiva === 'function') {
+          Store.setVistaActiva('docente');
+        }
+        layoutMode = getAutoLayoutMode();
+        docenteSyncStatus = '';
+        render();
+        const lista = getDocenteListaAlumnos(Store.user);
+        const target = lista.find(a => a.username === selectedAlumnoUsername) || lista[0];
+        if (target && typeof Store.descargarAlumnoPorCodigoNube === 'function') {
+          Store.descargarAlumnoPorCodigoNube(target.codigoAlumno, target.username).then(r => {
+            if (r && r.foundInCloud) {
+              docenteSyncStatus = 'Actualizado desde la nube';
+              if (isDocenteView()) render();
+            }
+          }).catch(() => {});
+        }
+      }
+    },
+
     'toggle-modo-docente': () => {
       const cur = Boolean(Store.user && Store.user.esDocente);
       if (typeof Store.setModoDocente === 'function') {
@@ -7139,9 +7413,16 @@
     },
 
     'docente-set-tab': el => {
-      const t = el.getAttribute('data-tab');
-      if (!['hoy', 'historico', 'rutinas', 'salud'].includes(t)) return;
+      const raw = el.getAttribute('data-tab');
+      const normMap = { hoy: 'sesion', historico: 'evolutivo', salud: 'seguimiento', rutinas: 'seguimiento' };
+      const t = normMap[raw] || raw;
+      if (!['sesion', 'evolutivo', 'seguimiento'].includes(t)) return;
       docenteSubTab = t;
+      render();
+    },
+
+    'toggle-docente-rutinas-base': () => {
+      docenteShowRutinasBase = !docenteShowRutinasBase;
       render();
     },
 
@@ -7180,9 +7461,20 @@
         series: el.getAttribute('data-series') || '3',
         reps: el.getAttribute('data-reps') || '8-10',
         peso: el.getAttribute('data-peso') || '0',
+        rpe: el.getAttribute('data-rpe') || '',
         notas: el.getAttribute('data-notas') || ''
       };
       renderModals();
+    },
+
+    'docente-aplicar-sugerencia': el => {
+      const p = el.getAttribute('data-peso');
+      const r = el.getAttribute('data-reps');
+      const pesoEl = document.getElementById('doc-edit-peso');
+      const repsEl = document.getElementById('doc-edit-reps');
+      if (pesoEl && p != null && p !== '') pesoEl.value = p;
+      if (repsEl && r != null && r !== '') repsEl.value = r;
+      showToast(`✓ Sugerido aplicado: ${p || 0} kg × ${r || ''}`);
     },
 
     'docente-submit-edit-ej-dia': () => {
@@ -7191,6 +7483,8 @@
       const seriesObjetivo = Number(document.getElementById('doc-edit-series')?.value) || 3;
       const repsObjetivo = (document.getElementById('doc-edit-reps')?.value || '').trim() || '8-10';
       const pesoObjetivo = Engine.parseDecimal(document.getElementById('doc-edit-peso')?.value, 0);
+      const rpeRaw = document.getElementById('doc-edit-rpe')?.value || '';
+      const rpeObjetivo = rpeRaw !== '' ? Number(rpeRaw) : null;
       const notas = (document.getElementById('doc-edit-notas')?.value || '').trim();
       const targetUser = activeModal.targetUser;
       const ejercicioId = activeModal.ejercicioId;
@@ -7204,6 +7498,7 @@
           seriesObjetivo,
           repsObjetivo,
           pesoObjetivo,
+          rpeObjetivo,
           notas
         })
       );
@@ -7486,6 +7781,18 @@
       if (evoInput) {
         evoInput.focus();
         evoInput.setSelectionRange(evoInput.value.length, evoInput.value.length);
+      }
+      return;
+    }
+
+    const docHistFilterTarget = e.target.closest('input[data-action="filter-docente-hist-ej"]');
+    if (docHistFilterTarget) {
+      docenteEjHistFiltro = docHistFilterTarget.value;
+      render();
+      const docHistInput = document.getElementById('docente-ej-hist-filter');
+      if (docHistInput) {
+        docHistInput.focus();
+        docHistInput.setSelectionRange(docHistInput.value.length, docHistInput.value.length);
       }
       return;
     }
