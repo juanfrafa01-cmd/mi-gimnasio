@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.20.0';
+  const APP_VERSION = '3.20.1';
 
   /** Número válido o valor por defecto (a diferencia de `|| def`, respeta el 0: RIR 0 = serie al fallo). */
   const numOr = (v, def) => (Number.isFinite(v) ? v : def);
@@ -2728,7 +2728,7 @@
             </button>
           </div>
           <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0;">
-            ${layoutMode === 'pc' ? `
+            ${layoutMode === 'pc-alumno' ? `
               <button type="button" class="hdr-docente-slide" data-action="toggle-vista-docente-slide" role="switch" aria-checked="false" title="Cambiar a vista Docente">
                 <span class="hdr-docente-slide-lbl">Docente</span>
                 <span class="switch"><i></i></span>
@@ -3485,11 +3485,6 @@
                 <span class="switch"><i></i></span>
               </button>
             ` : `
-              ${user && user.esDocente ? `
-                <button type="button" class="docente-pill-switch" data-action="switch-vista-activa" data-vista="docente" title="Cambiar a vista Docente">
-                  Docente
-                </button>
-              ` : ''}
               <button type="button" class="icon-btn" data-action="open-sugerencias-modal" title="Enviar sugerencia" aria-label="Enviar sugerencia">
                 ${renderIcon('bulb')}
               </button>
@@ -3546,11 +3541,6 @@
             </div>
 
             <nav class="pc-nav-list">
-              ${user && user.esDocente ? `
-                <button type="button" class="pc-nav-btn docente-pc-switch-btn" data-action="switch-vista-activa" data-vista="docente">
-                  ${renderIcon('user')}<span>Cambiar a Docente</span>
-                </button>
-              ` : ''}
               <button type="button" class="pc-nav-btn ${activeTab === 'hoy' ? 'active' : ''}" data-action="switch-tab" data-tab="hoy">
                 ${renderIcon('bolt')}<span>Entrenar</span>
               </button>
